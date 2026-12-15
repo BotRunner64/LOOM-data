@@ -1,70 +1,102 @@
-# 打包格式契约
+# Packed video contract
 
-本文规定打包数据的格式。打包数据是一个导出数据集的视频换一种存放方式：内容与[导出契约](export-contract.md)中的 MP4 逐字节相同，只是把每集每路相机一个小文件改成少量大文件，并给出每一帧的位置，供训练按帧随机读取。
+A training sample may need one instant from three cameras. In the
+[export](export-contract.md) these images live in three different MP4 files.
+Packing puts their compressed packets next to each other in one shard.
+A reader can fetch all three packets in a single range read. Decoding a
+non-keyframe also requires the preceding frame for that camera.
 
-打包数据只含视频。state、instruction 和 episode 元数据仍从导出数据集读取。导出数据集是唯一的权威来源，打包数据随时可以由它重新生成。
+The H.264 packet bytes stay unchanged. Keep the export for state, instructions
+and metadata. [See the byte ranges for one frame](#4-read-a-frame).
 
-## 1. 存储结构
+## 1. Files and publication
 
-打包数据与导出数据分开存放，目录层级与导出数据相同：
+Each layout has its own directory. See [pack paths](../usage.md#pack-videos-for-training)
+for the difference between automatic and explicit destinations.
 
 ```text
-<打包根>/<导出名>/<源>/<布局>/       # 对应 <导出根>/<导出名>/<源>/<布局>/
-├── info.json                         # 格式版本、相机顺序、分片清单
-├── episodes.parquet                  # 每个 episode 一行，见第 3 节
-├── frames.parquet                    # 每帧一行，见第 4 节
-└── shards/000000.bin                 # 视频码流，见第 2 节
+<packed directory>/
+├── info.json
+├── episodes.parquet
+├── frames.parquet
+└── shards/
+    ├── 000000.bin
+    └── 000001.bin
 ```
 
-一个布局数据集对应一个打包目录。`info.json` 最后写入：目录里没有 `info.json` 说明打包没有完成，不能使用。
+**Wait for `info.json`** before reading. During packing, workers write index
+fragments under `.work/`. Publication merges them and writes `info.json` last.
 
-## 2. 分片
+## 2. Shard order
 
-分片按 `episode_index` 顺序存放 episode 的视频码流，一个 episode 只在一个分片里。每个分片约 4 GiB，编号从 `000000` 起连续递增。
+Shards are numbered from zero with six digits. They contain whole episodes
+in `episode_index` order. The planner starts a new shard after accumulating
+about 4 GiB of source videos. A large episode can take a shard over the target.
 
-一个 episode 内按帧交错：先放第 0 帧各路相机的包，再放第 1 帧各路相机的包，依此类推。同一帧内各路相机的顺序就是 `info.json` 的 `cameras` 顺序。
+Within an episode, all cameras for frame 0 precede all cameras for frame 1.
+The camera order comes from `info.json`. For example, a three-camera layout
+has the following byte sequence.
 
-每个包是导出 MP4 中对应帧的 H.264 包，按 MP4 中的原样存放（长度前缀格式），不重新编码。
+```text
+frame 0                             frame 1
+[top][left_wrist][right_wrist]      [top][left_wrist][right_wrist] ...
+^ offset for row 0                  ^ offset for row 1
+```
 
-## 3. episodes.parquet
+There is no padding between packets. Each retains the MP4 length-prefixed H.264
+representation. Decoder configuration is stored separately for each video.
 
-| 列 | 类型 | 含义 |
+## 3. Episode index
+
+`episodes.parquet` has one row per episode. In both tables `<key>` is a full
+feature name such as `observation.images.top`.
+
+| Column | Type | Meaning |
 |---|---|---|
-| `episode_index` | int64 | 与导出数据集相同 |
-| `episode_id` | string | 与导出数据集相同 |
-| `length` | int64 | 帧数，与导出数据集相同 |
-| `shard` | int64 | 所在分片的编号 |
-| `<video_key>.extradata` | binary | 每路相机一列：该 episode 视频的 H.264 解码器配置（MP4 中的 `avcC`） |
+| `episode_index` | int64 | Layout-local episode number |
+| `episode_id` | string | Stable source identifier |
+| `length` | int64 | Number of frames |
+| `shard` | int64 | Number of the file containing this episode |
+| `<key>.extradata` | binary | H.264 decoder configuration from the MP4 `avcC` box, per camera |
 
-`<video_key>` 是导出契约中相机的 feature 键，例如 `observation.images.top`。
+Compare `(episode_index, episode_id, length)` row by row with the export.
+Any mismatch invalidates the packing. Matching triples alone cannot detect
+video content replaced in place.
 
-**与导出数据的对应**：`episode_index`、`episode_id`、`length` 与导出数据集的 episode 元数据逐行一致。任何一行不一致，说明导出数据在打包后被改过，这份打包数据作废，需要重新打包。
+## 4. Read a frame
 
-## 4. frames.parquet
+`frames.parquet` has one row per frame ordered by `(episode_index, frame_index)`.
 
-每帧一行，按 `episode_index`、`frame_index` 排序。
-
-| 列 | 类型 | 含义 |
+| Column | Type | Meaning |
 |---|---|---|
-| `episode_index` | int64 | 所属 episode |
-| `frame_index` | int64 | 帧号，从 0 开始 |
-| `offset` | int64 | 该帧第一个包在分片中的字节位置 |
-| `<video_key>.size` | int32 | 每路相机一列：该帧的包的字节数 |
-| `<video_key>.keyframe` | bool | 每路相机一列：该帧是否为关键帧 |
+| `episode_index` | int64 | Join to the episode index for shard and decoder configuration |
+| `frame_index` | int64 | Zero-based position in the episode |
+| `offset` | int64 | Byte offset of this frame's first camera in its shard |
+| `<key>.size` | int32 | Packet length in bytes for this camera |
+| `<key>.keyframe` | bool | Whether this packet starts a decoding sequence |
 
-同一帧各路相机的包首尾相接，第 `i` 路相机的包从 `offset` 加上前 `i` 路包的字节数处开始。
+Suppose `offset = 1000` and packet sizes in camera order are 120, 80 and 90.
+The second packet occupies bytes `[1120, 1200)`. For any camera, add the
+sizes of preceding cameras in **that row** to its offset.
 
-**解码一帧**：取该路相机在这一帧及之前最近的关键帧，用 `extradata` 初始化解码器，按帧号顺序送入从关键帧到目标帧的包，最后一个输出帧就是目标帧。导出视频的关键帧间隔至多 2 帧，所以最多读两帧的包。
+1. Find the episode and target frame. Look up the target camera's keyframe flag.
+   If false, start one frame earlier in the same episode. The first frame is
+   always a keyframe and keyframes are at most two frames apart.
+2. Initialize an H.264 decoder with that episode's `<key>.extradata`. Read the
+   selected camera packet for each row from the keyframe through the target.
+3. Decode in order, flush the decoder and take the last image. A seek requires
+   at most two packets for that camera.
 
-## 5. info.json
+[The round-trip test](../../tests/test_pack.py) implements this lookup and compares
+each decoded RGB frame with the MP4. Its tiny fixture fits in memory. A training
+reader should seek to the computed byte ranges.
 
-| 键 | 值 |
+## 5. Manifest
+
+| `info.json` key | Value |
 |---|---|
-| `format` | `"loom-packed"` |
-| `version` | `1` |
-| `codec` | `"h264"` |
-| `fps` | `30` |
-| `cameras` | 各路相机的 `<video_key>`，按 `top`、`left_wrist`、`right_wrist` 的顺序列出该数据集有的相机 |
-| `episodes` | episode 数 |
-| `frames` | 总帧数 |
-| `shards` | 每个分片一项：`bytes`（字节数）和 `sha256`（内容的 SHA-256） |
+| `format`, `version` | `"loom-packed"`, `1` |
+| `codec`, `fps` | `"h264"`, `30` |
+| `cameras` | Present feature keys in top, left wrist, right wrist order |
+| `episodes`, `frames` | Row counts of the episode and frame indexes |
+| `shards` | Array in shard order, each entry containing `bytes` and the file's `sha256` digest |

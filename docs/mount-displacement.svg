@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 340" width="920" height="340" role="img" aria-labelledby="title desc">
+  <title id="title">Two estimates of right gripper mount displacement during one opening</title>
+  <desc id="desc">HiFi-UMI episode 857, source frames 892 through 897. Displacement from the first frame ends at 1.28 mm for a fixed offset and 12.17 mm if the offset varies with the finger angle.</desc>
+  <!-- Six native samples from tests/fixtures/hifi_umi_rigid_frame_samples.json.
+       The calculation in docs/sources/hifi_umi.md gives displacement in mm.
+       x = 76 + 108 * (frame - 892), y = 262 - 13 * displacement. -->
+  <rect width="920" height="340" rx="12" fill="#f7f9fc"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#152c42">
+    <text x="32" y="36" font-size="20" font-weight="bold">Mount displacement from the first frame</text>
+    <text x="888" y="36" font-size="16" text-anchor="end" fill="#496177">HiFi-UMI  /  Episode 857</text>
+    <path d="M76 67H616 M76 132H616 M76 197H616 M76 262H616" stroke="#cbd6df" fill="none"/>
+    <g text-anchor="end" font-size="16" fill="#40586d">
+      <text x="65" y="73">15 mm</text><text x="65" y="138">10</text>
+      <text x="65" y="203">5</text><text x="65" y="268">0</text>
+    </g>
+    <g font-size="16" text-anchor="middle" fill="#40586d">
+      <text x="76" y="292">892</text><text x="184" y="292">893</text><text x="292" y="292">894</text>
+      <text x="400" y="292">895</text><text x="508" y="292">896</text><text x="616" y="292">897</text>
+      <text x="346" y="321">Source frame</text>
+    </g>
+    <g fill="#ac4924">
+      <path d="M76 262L184 200.70 292 88.12 400 75.08 508 84.50 616 103.82" stroke="#ac4924" stroke-width="3.5" stroke-dasharray="9 5" fill="none"/>
+      <g stroke="#f7f9fc" stroke-width="2">
+        <rect x="69" y="255" width="14" height="14"/><rect x="178" y="194.70" width="12" height="12"/>
+        <rect x="286" y="82.12" width="12" height="12"/><rect x="394" y="69.08" width="12" height="12"/>
+        <rect x="502" y="78.50" width="12" height="12"/><rect x="610" y="97.82" width="12" height="12"/>
+      </g>
+      <text x="648" y="103" font-size="24" font-weight="bold">12.17 mm</text>
+      <text x="648" y="129" font-size="17">Angle-dependent offset</text>
+    </g>
+    <g fill="#006c68">
+      <path d="M76 262L184 250.21 292 238.01 400 234.26 508 242.95 616 245.30" stroke="#006c68" stroke-width="4" fill="none"/>
+      <g stroke="#f7f9fc" stroke-width="2">
+        <circle cx="76" cy="262" r="5.5"/><circle cx="184" cy="250.21" r="6"/>
+        <circle cx="292" cy="238.01" r="6"/><circle cx="400" cy="234.26" r="6"/>
+        <circle cx="508" cy="242.95" r="6"/><circle cx="616" cy="245.30" r="6"/>
+      </g>
+      <text x="648" y="244" font-size="24" font-weight="bold">1.28 mm</text>
+      <text x="648" y="270" font-size="17">Fixed offset used by LOOM</text>
+    </g>
+  </g>
+</svg>

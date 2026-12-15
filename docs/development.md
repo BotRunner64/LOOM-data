@@ -1,111 +1,166 @@
-# 开发说明
+# Develop a converter
 
-## 代码结构
+Before writing a reader, find a short segment where the hand does something
+you can recognize. A wrist turning in place tests the origin. Opening a
+stationary gripper tests whether opening leaks into translation. A moving
+torso tests whether motion is missing or counted twice.
 
-```text
-src/loom_data/
-├── cli.py            命令入口：loom-data <command>
-├── paths.py          默认目录
-├── contract.py       导出契约的代码形式：schema、暂存 episode 的写入与校验、数据集的组装与读取
-├── sync.py           重采样到 30 fps 帧序列：帧时刻、插值、最近帧
-├── video.py          视频解码，按帧序列选帧、缩放并编码
-├── geometry.py       位姿和工具变换
-├── resumable.py      可续跑作业的公共部分：原子写入、输入指纹、worker 启动与日志
-├── sources/          每个数据源一个模块，实现统一接口
-├── convert/          转换作业：配置、计划、worker、发布
-├── check/            异常规则、检测作业、异常处理、统计
-├── pack.py           把导出视频打包成大文件（打包格式契约）
-├── download/         从 Hugging Face 下载子集
-├── robot/            URDF、正运动学、模型工具
-└── viewer/           查看导出数据的本地网页
-```
+For example, the [HiFi-UMI test](../tests/test_mount_origin_contract.py)
+uses six recorded rows to check that the fingers can open while the mount
+stays nearly still. A file can pass every schema check with the wrong
+transform. Keep the evidence for your choice alongside a regression test.
 
-依赖方向是单向的：
+[Add an adapter](#add-a-source) · [Run a small conversion offline](#run-a-small-conversion-offline) · [Run tests](#run-tests)
 
-- `contract.py` 是唯一了解导出格式的地方。转换通过它写入和校验；检测和 viewer 通过 `contract.Dataset` 读取。
-- `sources/` 只负责「这个数据源的一个 episode 怎么变成契约格式」，不关心并行、续跑和发布。
-- `convert/job.py` 只负责计划、续跑和发布，不包含任何数据源的知识。
-- `check/` 和 `viewer/` 只读导出数据，不依赖 `sources/`。
+## Add a source
 
-[导出契约](contract/export-contract.md)是项目的核心，格式的任何调整都先改那份文档，再改 `contract.py`。异常检测同理：规则、阈值、报告格式或处理办法的调整先改[异常检测契约](contract/anomaly-contract.md)，再改 `check/anomalies.py` 和 `check/clean.py`。打包格式同理：先改[打包格式契约](contract/packed-contract.md)，再改 `pack.py`。
+1. Register the CLI key and upstream directory name in `sources.TITLES`.
+   Add `sources/<key>.py` with a [Source](../src/loom_data/sources/base.py)
+   subclass exported as `SOURCE`. See [ABC](../src/loom_data/sources/abc130k.py)
+   for independent timestamps or [MolmoAct2](../src/loom_data/sources/molmoact2.py)
+   for a frame table.
+2. Set `name`, `model` and `camera_sets`. A model of `None` needs no assets,
+   an empty string means the models root, and a name selects its subdirectory.
+   Use sorted camera tuples such as `('left_wrist', 'right_wrist', 'top')`.
+   Layout naming uses a different order. Register new aspect ratios in the
+   [resolution table](contract/export-contract.md#5-rgb-video) and `contract.RESOLUTIONS`.
+3. Put argparse keyword arguments in `OPTIONS` keyed by underscore names.
+   `make_params(options)` resolves defaults and validates geometry. The result
+   becomes part of the plan. Unset options arrive as `None`.
+4. Implement `discover(config, progress)`. Return ordered JSON-serializable
+   tasks and shared input paths. Each task needs `source`, `episode_ids` and
+   `inputs`. Include optional dependencies whose later appearance matters.
+   Ensure IDs are unique even when upstream indexes restart in each shard.
+5. Implement `episode(self, task, destination)` for one episode. For many
+   episodes per task override `process`, honor `pending`, and use `self.commit`
+   for each success. [HiFi-UMI](../src/loom_data/sources/hifi_umi.py) groups
+   full inputs by shard and [AgiBot 2026](../src/loom_data/sources/agibotworld2026.py)
+   by archive.
+6. Add `download/<key>.py`. The [download parser](../src/loom_data/download/__init__.py)
+   imports every registered module. Supply `REPO_ID`, `MANIFEST`, `WORKERS`,
+   `COMMANDS`, a module docstring and `add_arguments`. Follow
+   [RealOmin](../src/loom_data/download/realomin.py) for a sample downloader.
+7. Link a guide in the [source overview](../README.md#choose-a-source) and add the key to the
+   [command guide](usage.md#source-keys-and-required-models). Record the
+   raw schema, clock and rate, camera mapping, fixed reference, mount transform,
+   gripper endpoints, instruction selection, evidence and failure policy.
 
-## 可续跑作业
+### Stage a single episode
 
-转换和异常检测都是同一种作业：`prepare` → 多个 `worker` → `finalize`。
+Supply the four streams keyed by `left_eef`, `right_eef`, `left_gripper` and
+`right_gripper`. Each holds native nanosecond timestamps and values. Compute
+poses at the native samples before interpolation. Instruction intervals use
+`start_ns` and `end_ns` relative to `origin`, plus nonblank `text`.
 
-1. **prepare** 发现所有任务，写成固定的计划。计划记录配置、任务顺序和输入文件的大小与修改时间。续跑时读取已有计划，不重新发现任务。
-2. **worker** 领取任务并跳过已完成的 episode。转换作业的 worker 动态认领（见下）；检测作业的 worker 仍按 `任务序号 % worker 数 == 自己的编号` 静态分工。
-3. **finalize** 核对计划中的每个 episode，把结果组装成各布局的 LeRobot v3.0 数据集（或异常报告），然后原子地改名到最终位置。
+- For asynchronous streams call `sync.frame_grid` with timestamps from **all**
+  selected cameras and state streams. For aligned rows use `sync.table_grid(times, fps)`.
+  A result of `None` preserves aligned rows.
+- `contract.write_frames(destination, streams, instructions, origin, grid)`
+  writes `frames.parquet` and returns the frame count. Use the same grid for
+  `video.transcode_video`, `video.extract_video_segment` or `video.VideoWriter`.
+- Return `contract.episode_record(episode_id, length, videos)` with the per-camera
+  results. The staged table and `<camera_id>.mp4` files are internal. Only the
+  final assembly produces LeRobot paths and indexes.
 
-转换时一个 episode 的提交顺序是：
+### Decide which errors are recoverable
 
-1. 在 worker 自己的暂存目录里写完一个暂存 episode（`frames.parquet` 和每路相机一个 `<camera_id>.mp4`，已经是 30 fps 同步数据），并通过 `contract.validate_episode` 校验；
-2. 把 `records/<id>.json` 原子地写入工作目录；
-3. 把 episode 目录原子地改名到 `dataset/episodes/<id>`。**这一步是提交点。**
+All sources recognize `unsupported_layout`, `sampling_gap` and
+`no_common_interval`. For other cases choose the narrowest policy.
 
-有效的 record 和 episode 目录同时存在、且文件清单和大小一致，才算已提交。只有 record 没有目录，说明在第 2、3 步之间中断，重跑时会重新转换。目录存在却没有 record、record 损坏等矛盾状态会报错停止，不会被静默跳过或覆盖。
+| Policy | Adapter behavior | Example |
+|---|---|---|
+| `strict` | Fail malformed observations for diagnosis | ABC |
+| `skip` | Return `None` for a selection rule and supply `skip_reason` | Galaxea chassis motion |
+| `drop` | Classify known input defects with `SourceDataError` | RealOmin, AgiBot Beta |
 
-暂存 episode 是内部格式，不是导出格式。`finalize` 用 `contract.build_dataset` 把它们按布局组装成数据集：帧表按计划顺序合并，`episode_index` 连续编号，视频硬链接到每集一个文件，统计量由各集的累计值合成。组装完成并写下 `published.json` 后改名发布，再删除暂存目录。组装中断时重跑 `finalize` 会从暂存 episode 重新组装。
+Keep disk, implementation and environment errors visible. Skips are completed
+decisions. Failures can be retried in another round.
 
-转换 worker 的任务认领在 `convert/claims.py`，只依赖共享文件系统：
+## Follow an episode through the code
 
-- 认领是用 `O_EXCL` 创建 `claims/<任务序号>`，文件里写 worker 的标识，只有一个 worker 能创建成功。
-- 持有者用后台线程每 60 秒更新一次文件的修改时间。
-- 修改时间超过 600 秒没变的认领视为被遗弃。接管者先把它原子地改名移走（只有一个竞争者能成功），再重新创建。时间一律以共享文件系统的时钟为准，不比较各机器的本地时间。
-- worker 扫完一遍后不立刻退出，而是每 15 秒复查别人持有的任务，直到它们都完成或被接管。
+| Question | Where to look |
+|---|---|
+| How does a key become a source directory? | [CLI dispatch](../src/loom_data/cli.py), [paths](../src/loom_data/paths.py), [source registry](../src/loom_data/sources/__init__.py) |
+| Which files and settings does the plan freeze? | [Conversion config](../src/loom_data/convert/config.py), [budget](../src/loom_data/convert/budget.py), [source interface](../src/loom_data/sources/base.py) |
+| How do native samples become frames? | [Geometry](../src/loom_data/geometry.py), [robot models](../src/loom_data/robot/), [synchronization](../src/loom_data/sync.py), [video](../src/loom_data/video.py) |
+| What commits and publishes the files? | [Conversion job](../src/loom_data/convert/job.py), [contract writer and reader](../src/loom_data/contract.py) |
+| Who consumes the layout? | [Checks and cleaning](../src/loom_data/check/), [viewer](../src/loom_data/viewer/), [packer](../src/loom_data/pack.py) |
 
-极端情况下（持有者卡住超过 600 秒但没有死）同一个任务会被转两遍。提交是原子的，后提交的一方会因为 episode 已存在而失败，不会产生坏数据。
+Keep source interpretation in the adapter. A viewer or checker should be able
+to open the layout with `contract.Dataset` after the raw files are gone.
+For format changes, update the [export](contract/export-contract.md),
+[anomaly](contract/anomaly-contract.md) or [packed](contract/packed-contract.md)
+contract first. Review the corresponding version and resume checks before
+allowing old and new results to mix.
 
-调度单位随数据源的读取方式而定：多数源一个任务是一个 episode；HiFi-UMI 完整数据是一个 shard，AgiBot World 2026 是一个归档。提交单位始终是 episode。
+## Recovery invariants
 
-工作目录、暂存目录和最终输出要在同一个支持原子 rename 的文件系统上。
+[Operational instructions](usage.md#use-multiple-machines) cover launching jobs.
+These are the boundaries to preserve when changing them.
 
-## 新增数据源
+- **Plan.** `prepare` fixes configuration, ordering, file sizes and modification
+  times. Conversion uses `plan.json` and checks use `plan.sqlite`. Resuming
+  reuses the plan. [Shared helpers](../src/loom_data/resumable.py) provide input
+  stamps, atomic writes, worker launch and diagnostics.
+- **Task ownership.** Conversion [claims](../src/loom_data/convert/claims.py)
+  use exclusive creation, 60-second heartbeats, a 600-second expiry and
+  15-second polling. Age uses the shared filesystem clock. A stalled owner can
+  resume after takeover, so a separate exclusive commit lock protects each
+  episode. Check workers instead take `tasks[worker_id::worker_count]`.
+- **Episode commit.** Validate and flush staged files, acquire the lock, write
+  `records/<id>.json` atomically, then rename into `dataset/episodes/<id>`.
+  That rename commits the episode. A success record alone can be retried.
+  A directory without a record, an invalid record or mismatched file sizes
+  stops the audit. Skips need only a record.
+- **Publication.** Group records in plan order by layout. `build_dataset` merges
+  tables, assigns dense indexes, combines moments and hard-links videos with a
+  copy fallback. Write `published.json`, rename `publish/` to the output on
+  the same filesystem, then remove staged episodes. An interrupted assembly
+  can rebuild from the committed files. Checks publish only complete reports.
 
-1. 在 `sources/__init__.py` 的 `TITLES` 里加一项：数据集键和上游名称。
-2. 新建 `sources/<键>.py`，定义一个 `Source` 子类并导出为 `SOURCE`：
+## Run a small conversion offline
 
-   ```python
-   class MySource(Source):
-       name = 'my_source'
-       model = None            # 需要机器人模型时填 assets/robot_models 下的目录名
-       policy = 'strict'       # 'skip'：episode() 可返回 None；'drop'：SourceDataError 记为 drop
-       camera_sets = (('left_wrist', 'right_wrist', 'top'),)   # 允许的相机集合，其余记为 unsupported_layout
-       OPTIONS = {             # 本数据源的命令行选项
-           'eef_offset': dict(type=float, nargs=3, help='...'),
-       }
-
-       @classmethod
-       def make_params(cls, options):
-           """校验选项并返回写入计划的参数。"""
-
-       @classmethod
-       def discover(cls, config, progress):
-           """返回 (任务列表, 共享的输入文件)。每个任务含 source、episode_ids、inputs。"""
-
-       def episode(self, task, destination):
-           """把一个 episode 暂存到 destination，返回 contract.episode_record(...)。"""
-   ```
-
-   `episode()` 分三步：
-   - 确定帧时刻。各流异步的源用 `sync.frame_grid(各流的时间戳)`；已经逐帧对齐的帧表用 `sync.table_grid(行时间戳, 源声明的 fps)`，它在源为 30 fps 时返回 `None`，表示按行透传。
-   - `contract.write_frames(destination, 四路 state 的 (时间戳, 值), 指令区间, 时间原点, grid)` 完成插值并写出帧表。
-   - 每路相机用 `video.transcode_video`、`video.extract_video_segment` 或 `video.VideoWriter` 按同一个 `grid` 选帧、缩放并编码，把返回值交给 `contract.episode_record`。
-
-   源只需提供原生样本和采集时刻，重采样、分辨率和布局都由公共代码处理。一个任务包含多个 episode 时改为重写 `process()`，并通过 `self.commit(...)` 提交，参考 `sources/agibotworld2026.py`。
-
-3. 需要下载子集时，新建 `download/<键>.py`，提供 `REPO_ID`、`MANIFEST`、`WORKERS`、`COMMANDS` 和 `add_arguments`，参考 `download/realomin.py`。
-4. 在 `docs/sources/` 写一页说明：原始格式，以及到契约的映射规则。契约要求每个源记录它的工具变换和安装接口原点、原生帧率和同步路径（透传或重采样）、允许的布局。
-5. 源相机的宽高比不在契约第 5 节的分辨率表里时，先在契约和 `contract.RESOLUTIONS` 登记。
-
-作业、检测、统计和 viewer 都不用改。
-
-## 测试
+From the checkout with the [environment active](usage.md#convert-a-sample),
+create one synthetic HiFi-UMI episode using the test helper. The subshell keeps
+the temporary root local to this example. It needs neither Hub access nor a URDF.
 
 ```bash
-python -m unittest discover -s tests      # Python
-node --test tests/*.mjs                   # viewer 的 JavaScript
+(
+  set -e
+  demo=$(mktemp -d)
+  export LOOM_DATA_ROOT="$demo"
+  echo "Demo files in $demo"
+  PYTHONPATH=tests python - <<'PY'
+from loom_data.paths import RAW
+from test_convert_hifi_umi import make_source
+
+make_source(RAW / "HiFi-UMI-2K")
+PY
+  loom-data convert run --dataset hifi_umi
+  out="$demo/dataset/export/HiFi-UMI-2K"
+  layout="$out/top+left_wrist+right_wrist_640x480"
+  loom-data stats "$out" --json
+  loom-data check run "$layout"
+  loom-data anomaly-stats "$layout"
+  loom-data pack "$out" --output "$demo/dataset/packed" --workers 1
+  echo "Layout saved at $layout"
+)
 ```
 
-- 需要机器人模型的测试在缺少 `assets/robot_models/` 时会失败或跳过，先按[使用说明](usage.md#机器人模型)安装模型。
-- `tests/support.py` 提供转换和检测的测试辅助函数；`tests/fixtures/` 是从真实数据抽取的位姿样本，用于回归检查坐标系解释。
+Expect one episode, `episode_000007`, four frames, three cameras, an empty
+report and one packed shard. The display duration rounds down to zero seconds.
+Set `layout` to the printed path to try the [Python reader](contract/export-contract.md#read-an-episode-in-python).
+The temporary directory remains available for inspection.
+
+## Run tests
+
+```bash
+python -m unittest discover -s tests
+node --test tests/*.mjs
+```
+
+Install the [robot models](usage.md#robot-models) for model-dependent tests.
+Use [support.py](../tests/support.py) for synthetic inputs and
+[fixtures](../tests/fixtures/) for real pose regressions. Test a known
+rotation, a gripper endpoint, a timestamp boundary and a malformed input.
+For grouped tasks, verify that resuming skips committed siblings.

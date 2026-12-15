@@ -1,187 +1,194 @@
-# 目标格式数据契约
+# Export contract
 
-本文是清理后数据的唯一目标格式契约，只规定三件事：数据包含什么、如何表示、如何存储。源数据的字段解释、转换方法和人工检查工具各有文档，不在本文范围内。
+## 1. What a demonstration records
 
-导出数据是标准的 **LeRobot v3.0 数据集**：所有数据流同步到同一条 30 fps 的帧序列上，每帧一行。本契约在 LeRobot v3.0 之上只追加约束，不改动它的布局和字段语义；LeRobot v3.0 自身的规定（文件切分、`info.json` 必填项、统计量等）不在本文重复。
+Each episode is a sequence of **measured states, images and instructions**
+on a common 30 fps clock. Each hand has an absolute pose at the gripper
+mount and a normalized opening. These observations are enough to derive
+motion over any interval inside the episode.
 
-## 1. 概览
+For example, suppose a gripper advances 1 cm per frame without rotating.
+Starting from frame 20, its displacements at frames 21, 22 and 23 are
+1, 2 and 3 cm along its approach axis. The same measurements also give
+three consecutive 1 cm steps. The choice of starting frame belongs to
+the learner.
 
-数据按 episode 组织，一个 episode 是一次连续的操作轨迹，包含四类内容：
+For one hand, let `T_i` and `T_j` be its poses at two frames. The relative
+motion is `inverse(T_i) @ T_j`. The target opening is the opening at frame
+`j`. Two conditions make that interpretation portable across recordings.
 
-| 内容 | 记录形式 | 定义 |
-|---|---|---|
-| 左、右臂实际 state | 各自的 EEF 绝对位姿 | 第 4 节 |
-| 左、右夹爪实际 state | 各自的开合程度，`[0,1]` | 第 4 节 |
-| RGB | 一至三个视角的彩色视频 | 第 5 节 |
-| instruction | 逐帧的任务指令文本 | 第 6 节 |
+- **The reference stays fixed during the episode.** Its origin and orientation
+  cancel in the relative motion. Each hand can have its own reference, so the
+  export alone cannot always tell you the distance between the hands.
+- **The tool origin and axes have a shared physical meaning.** A wrist can
+  turn in place while the fingers sweep an arc. Measuring at the fingertips
+  would give a different translation for the same turn.
 
-不记录 action、关节状态、速度、深度、触觉、力或音频。数据集没有 `action` feature，下游需要的动作由 state 导出。
+See [coordinate frames](#4-state-and-coordinate-frames) for the derivation,
+[synchronization](#3-frame-clock-and-synchronization) for the timing rules
+and the [Python example](#read-an-episode-in-python) for a working reader.
 
-## 2. 存储结构
+Each camera layout is a LeRobot v3.0 dataset. The same rules apply before
+and after [cleaning](anomaly-contract.md). The [source guides](../../README.md#choose-a-source)
+explain how each adapter interprets native observations.
+
+There is no `action` feature. Downstream code chooses how to derive targets from
+measured state. The export omits joints, velocities, depth, touch, force and audio.
+
+## 2. Layout and files
+
+A layout groups episodes with exactly the same cameras and per-camera output
+sizes. Within one source, changing even one size creates another dataset.
+The layout directory exists even for a single layout.
 
 ```text
-dataset/
+<source>/<layout>/
 ├── meta/
-│   ├── info.json                                   # fps、features、路径模板
-│   ├── stats.json                                  # 各 feature 的统计量
-│   ├── tasks.parquet                               # 指令文本表，见第 6 节
-│   └── episodes/chunk-000/file-000.parquet         # 每个 episode 一行，见第 7 节
-├── data/chunk-000/file-000.parquet                 # 逐帧表，见第 3、4 节
-└── videos/<video_key>/chunk-000/file-000.mp4       # 每个相机一组视频，见第 5 节
+│   ├── info.json
+│   ├── stats.json
+│   ├── tasks.parquet
+│   └── episodes/chunk-000/file-000.parquet
+├── data/chunk-000/file-000.parquet
+└── videos/observation.images.<camera_id>/chunk-000/file-000.mp4
 ```
 
-- `info.json` 的 `codebase_version` 为 `"v3.0"`，`fps` 为 `30`。
-- **一个数据集内 features 完全一致**：相机集合、每路相机的分辨率、state 的布局对所有 episode 相同。这是 LeRobot v3.0 的要求。
-- 每个 episode 的各路视频各占一个文件（`from_timestamp` 为 0）。LeRobot v3.0 允许多个 episode 拼接在同一个视频文件里，本契约不使用这种拼接。
-- `stats.json` 给出各 feature 的 `min`、`max`、`mean`、`std`、`count`。图像统计量由每秒抽取一帧估计；不提供分位数（`q01`、`q99` 等）。
-- 因此，同一个源里若存在不同的相机集合或不同宽高比的相机布局，按布局拆成多个数据集分别导出，不在一个数据集内混放。
+Join camera IDs in `top`, `left_wrist`, `right_wrist` order, omitting absent
+views. Append an underscore and the shared width and height. When sizes differ,
+list **all** sizes in camera order.
 
-### 布局
+| Views and sizes | Layout directory |
+|---|---|
+| Two 640×480 wrists | `left_wrist+right_wrist_640x480` |
+| All three at 640×480 | `top+left_wrist+right_wrist_640x480` |
+| 640×360 top, two 640×480 wrists | `top+left_wrist+right_wrist_640x360+640x480+640x480` |
 
-一个源的导出目录下，每个布局是一个独立的 LeRobot v3.0 数据集：
+Use the templates in `meta/info.json` and the chunk and file indexes in
+[episode metadata](#7-episode-metadata). A Parquet file can contain many
+episodes. Each episode has a separate MP4 per camera.
 
-```text
-<源>/
-├── top+left_wrist+right_wrist_640x480/      # 一个布局，即上面的 dataset/
-└── top+left_wrist+right_wrist_640x400/
-```
+`info.json` declares `codebase_version = "v3.0"`, `fps = 30` and uniform
+features. `stats.json` supplies `min`, `max`, `mean`, `std` and `count`.
+Image statistics use RGB values scaled to [0, 1] on a reduced image
+sampled once per second. Image counts cover all frames. Cleaning reuses image estimates. Quantiles are unavailable.
 
-- **布局**由相机集合和每路相机的导出分辨率共同决定，两者都相同的 episode 属于同一个布局。
-- **布局名**由内容唯一确定：相机按 `top`、`left_wrist`、`right_wrist` 的顺序用 `+` 连接，后接 `_<宽>x<高>`。各路分辨率不同时，按同样的相机顺序逐路写出并用 `+` 连接，例如 `top+left_wrist+right_wrist_640x360+640x480+640x480`。
-- 只有一个布局的源同样使用这一层目录。
-- 每个源在其转换说明中声明允许的布局。不属于任何允许布局的 episode（例如个别缺一路相机）不导出，并记录原因。
+## 3. Frame clock and synchronization
 
-## 3. 时间与同步
+Frame `k` occurs at `k / 30` seconds from the start of the exported episode.
+Frame 0 is the first retained instant. A length of 61 gives a last timestamp
+of 2 seconds and a playback duration of 61/30 seconds. No clock identity or
+absolute time connects different episodes.
 
-同一 episode 的所有数据流同步到一条固定 30 fps 的帧序列上。逐帧表的每一行是一帧，同一行内的 state、各相机图像和指令描述同一时刻。
-
-### 帧时间
-
-第 `k` 帧（`frame_index = k`，从 0 开始）的时刻为 `k / 30` 秒，`timestamp` 列即此值。
-
-- 时间完全由帧序号决定，帧间隔恒为 `1/30` 秒，没有抖动、缺帧或可变帧率。
-- 第 0 帧是本 episode 的时间原点。不记录 clock 标识或绝对时刻，不承诺跨 episode 的时间对齐。
-- 视频按 30 fps 恒定帧率编码，第 `k` 个视频帧即第 `k` 行对应的图像。
-
-### 重采样
-
-源数据不是 30 fps 同步采样时，由转换负责重采样到上述帧序列。规则对所有源一致：
-
-- **取值区间**：帧序列只覆盖所有流都有数据的时间段，即起点取各流首样本中最晚的时刻，终点不超过各流末样本中最早的时刻。不外推。
-- **位姿**：取帧时刻前后相邻的两个原生样本，位置线性插值，旋转做球面线性插值（slerp）。
-- **夹爪开合**：取前后相邻的两个原生样本，线性插值。
-- **RGB**：取采集时刻离帧时刻最近的原生帧，不做帧间混合。源帧率低于 30 fps 时会重复帧，高于时会丢帧。
-- **短暂缺数据**：源在某处丢了几帧或几个样本时不丢弃 episode。RGB 仍取最近的原生帧，于是缺帧处重复相邻的图像；state 在缺口两端的样本之间插值。
-- **间隙上限**：帧时刻前后两个 state 样本的间隔超过 500 ms，或最近的 RGB 帧距帧时刻超过 250 ms，说明源在该处缺了一段数据而不是丢了几帧，该 episode 不导出。
-- **已同步的 30 fps 源**：源已经是逐帧对齐、标称 30 fps 的帧表时，按行原样透传，不再插值，只把时间改写为 `k / 30`。透传不检查源的行时间戳，间隙上限不适用于这条路径：源录制时缺帧的 episode 会照常导出。
-
-各源采用哪条路径（透传或重采样）及其原生帧率记录在该源的转换说明中。
-
-## 4. State
-
-### 4.1 表示
-
-state 存为逐帧表的 `observation.state` 列，`float32`，形状 `[26]`，分量顺序固定：
-
-| 分量 | 维数 | 含义 |
+| Frame table column | Stored type | Scope |
 |---|---|---|
-| `0:12` | 12 | 左臂 EEF 位姿，见 4.2 |
-| `12` | 1 | 左夹爪开合程度，见 4.5 |
-| `13:25` | 12 | 右臂 EEF 位姿，见 4.2 |
-| `25` | 1 | 右夹爪开合程度，见 4.5 |
+| `index` | int64 | Row across the layout |
+| `episode_index` | int64 | Episode within this layout |
+| `frame_index` | int64 | Frame within the episode, 0 through `length - 1` |
+| `timestamp` | float32 | Seconds within the episode |
+| `observation.state` | float32[26] | Two poses and two openings |
+| `task_index` | int64 | Active instruction in the layout's task table |
 
-`info.json` 中该 feature 的 `names` 按此顺序给出 26 个分量名：`left_eef.x`、`left_eef.y`、`left_eef.z`、`left_eef.r00`、`left_eef.r10`、`left_eef.r20`、`left_eef.r01`、`left_eef.r11`、`left_eef.r21`、`left_eef.r02`、`left_eef.r12`、`left_eef.r22`、`left_gripper.openness`，右侧同理。
+### Row-aligned input
 
-所有分量必须是有限值。
+For sources using `table_grid`, ordered timestamps must span positive time.
+If the declared rate is within 1% of 30 fps, preserve rows and corresponding
+images. Without a declared rate the median positive row interval determines
+the rate. Rewrite the output clock even when native timestamps jitter.
+The interpolation gap checks below do not detect missing recordings on this path.
 
-### 4.2 pose 编码
+### Resampled input
 
-位姿表示从 EEF 坐标系到参考坐标系的变换：
+For asynchronous streams and other rates, start at the latest first sample
+and stop at the last grid instant at or before the earliest final sample.
+The grid uses whole nanoseconds rounded from `k / 30`. Fewer than two shared
+instants gives `no_common_interval`. Never extrapolate.
+
+| Observation | Value at a grid instant | When to drop the episode as `sampling_gap` |
+|---|---|---|
+| Mount position and opening | Linear interpolation | Interpolation across more than 500 ms |
+| Orientation | Quaternion spherical linear interpolation (SLERP) | Same 500 ms limit |
+| RGB | Closest native image, earlier at a tie within 1 µs | Selected image more than 250 ms away |
+
+At 15 fps a grid instant halfway between two images repeats the earlier image
+while position can fall halfway between samples. At higher rates some images
+are skipped. There is no blending. Source-specific validity checks still apply
+on both paths. See [sync.py](../../src/loom_data/sync.py).
+
+## 4. State and coordinate frames
+
+All 26 values must be finite. Python slices below are half-open. The full names
+in `info.json` use prefixes such as `left_eef.x` and `right_gripper.openness`.
+
+| Quantity | Left | Right | Interpretation |
+|---|---|---|---|
+| Mount position | `0:3` | `13:16` | x, y, z in metres |
+| Mount orientation | `3:12` | `16:25` | Three columns of a rotation matrix |
+| Gripper opening | `12` | `25` | 0 closed, 1 open |
+
+Each end-effector (EEF) pose maps a tool point into that arm's reference frame.
 
 ```text
 p_reference = R @ p_eef + t
+pose = [x, y, z, r00, r10, r20, r01, r11, r21, r02, r12, r22]
 ```
 
-12 个分量的顺序固定为：
+The columns of `R` give the directions of tool X, Y and Z in the reference
+frame. Use column-major order when reshaping a single pose. Row-major order
+would give the inverse rotation. The matrix must be orthonormal with determinant
++1 to floating-point precision.
+
+### What stays fixed
+
+Each arm needs a reference frame fixed in the world for the episode. A moving
+torso must be accounted for before export. The origin and axes can differ by
+source, episode and arm. Their identities are not stored. In particular,
+subtracting the two exported positions can give a meaningless hand separation.
+
+For a single arm let `T_k` map the mount to its reference frame. A constant
+change of reference `A` cancels from a body-frame step.
 
 ```text
-[x, y, z, R00, R10, R20, R01, R11, R21, R02, R12, R22]
+(A T_k)⁻¹ (A T_{k+1}) = T_k⁻¹ T_{k+1}
+(T_k B)⁻¹ (T_{k+1} B) = B⁻¹ (T_k⁻¹ T_{k+1}) B
 ```
 
-- `[x, y, z]` 即 `t`，是 EEF 原点在参考系中的位置，单位米。
-- 后 9 个分量是旋转矩阵 `R`，按列优先展平，即依次为 `R` 的第一、二、三列。
-- `R` 必须是正交矩阵，行列式为 `+1`（在 `float32` 精度内）。
+The second line shows why the tool transform `B` matters. During a wrist turn
+a fingertip can travel several centimetres while the mount stays in place.
+For example, a 90° turn around a stationary mount moves a point 10 cm from
+the rotation axis by about 14.1 cm in a straight line.
 
-位姿涉及两个坐标系：参考坐标系（4.3）和 EEF 坐标系（4.4）。本契约对前者只要求时不变，对后者完整规定原点与轴向。
+### Tool origin and axes
 
-### 4.3 参考坐标系
+Use the gripper mounting datum at the wrist or tool holder. Its location stays
+fixed as fingers open or tips change. Each source specifies a fixed transform
+from its native tool to this datum, including any nominal geometry or calibration
+limits.
 
-每条臂的位姿相对于一个在 episode 内时不变的参考坐标系，即该系相对外部世界保持恒定。
-
-- 不得使用随时间运动的 link 作参考系，例如人形机器人的躯干 link。
-- 不规定原点和轴向。各源可以沿用自己天然的固定系，例如机器人 base、odom 系或 episode 起始时刻的工具位姿。
-- 左右臂不要求使用同一个参考系。臂间关系不在本契约的消费范围内，UMI 等源也无法提供。
-- 不记录参考系的身份，因为它不影响本格式的消费。
-
-> 为什么可以不规定参考系：下游由 state 导出的 delta 采用 body-frame 定义 `Δ = T_k⁻¹ · T_{k+1}`，参考系的原点与轴向在其中抵消。EEF 坐标系则不同，改变它的原点或轴向会改变 delta，所以 4.4 对它做了统一规定。
-
-### 4.4 EEF 坐标系
-
-EEF 坐标系的原点和轴向由本契约唯一固定，所有源、所有 episode 一致。
-
-**原点**是夹爪安装接口的基准原点，即夹爪与腕部或工具座连接处的安装基准点。
-
-- 具体的安装接口和基准点由模型或硬件声明。
-- 同一安装接口的原点不随夹爪开合或指尖（fingertip）更换而改变。
-- 指尖中心、工具工作端的 TCP 都不是 EEF 原点。
-
-**轴向**：
-
-| 轴 | 定义 |
+| Axis | Positive direction |
 |---|---|
-| +X | 工具接近方向：从安装基准（法兰/腕部原点）指向工具工作端（TCP）。工具沿 +X 平动即靠近并接触工件 |
-| +Z | 工具固有的「上」方向，即掌背（手背）法向；与 +X 正交，由模型或硬件声明 |
-| +Y | `+Y = +Z × +X` |
+| X | Approach, from mount toward the working end |
+| Z | Back of the hand, perpendicular to X, defined by the hardware |
+| Y | Z × X, completing a right-handed frame |
 
-接近方向和上方向都带正负，开合轴的正向因此由右手性唯一确定，不需要区分左右夹指。
+Each adapter converts measured opening to `[0, 1]` using its own documented
+endpoints. Finite overshoot may be clipped. Nonfinite input is invalid.
+The writer does not recalibrate endpoints per episode.
 
-**源的义务**：每个源用一个固定变换，把自己的原生工具系映射到上述 EEF 坐标系。这个变换以及安装接口基准原点的物理位置，记录在该源的源契约中。
+## 5. RGB video
 
-### 4.5 openness
+Each `observation.images.<camera_id>` feature has dtype `video`. `top` is the
+overhead or primary head camera and may move. `left_wrist` and `right_wrist`
+are the primary views attached to their respective hands. Each source selects
+at most one stream per view and declares its allowed sets. No placeholder camera
+is added. A disallowed set at commit gives `unsupported_layout`.
 
-`openness` 是夹爪的实际开合程度，取值 `[0,1]`：`0` 为完全闭合，`1` 为完全张开。
+Each MP4 contains exactly `length` H.264 frames at constant 30 fps, `yuv420p`,
+without audio. Frame zero is a keyframe and the maximum keyframe distance is
+two frames. This bounds the work to [decode a packed frame](packed-contract.md#4-read-a-frame).
 
-- 归一化到 `[0,1]` 由源契约负责，导出时不做重标定。
-- 转换脚本对三种取值的处理：范围内的值原样透传；有限的越界值可以裁剪到 `[0,1]`；非有限值报错。
-- 各源具体的裁剪规则记录在该源的转换说明中。
+Use decoded dimensions to select the output size. Resize proportionally,
+including upscaling, without cropping or padding.
 
-## 5. RGB
-
-每个相机是一个 `dtype` 为 `video` 的 feature，键为 `observation.images.<camera_id>`。
-
-### 视频
-
-H.264 编码，像素格式 `yuv420p`，恒定 30 fps，不含音轨。首帧为关键帧，关键帧最大间隔为 2 帧（GOP=2），供训练按帧随机读取。视频帧与逐帧表的行一一对应（第 3 节），每个 episode 的帧数等于它在逐帧表中的行数。
-
-### camera_id
-
-`camera_id` 标识跨数据集统一的视角。每个数据集保存以下集合的非空子集，每个视角最多一路。
-
-| camera_id | 视角 |
-|---|---|
-| `left_wrist` | 左腕或左手上的主相机 |
-| `right_wrist` | 右腕或右手上的主相机 |
-| `top` | 俯视工作区的相机，或头部主相机，可随头部运动 |
-
-同一源布局使用固定映射。双目或同侧多相机只选一路，具体选择见各源说明。源没有的视角直接不设对应 feature。
-
-### 分辨率
-
-不同相机的宽高比可以不同，但**宽高比相同的相机分辨率必须相同**，对所有数据集、所有源成立。
-
-规则：每种宽高比对应唯一的导出分辨率。导出宽度取 640，高度由宽高比决定；按 640 缩放得不到偶数整数高度的宽高比，保持源的原生分辨率。只做等比缩放，不裁剪、不填充、不改变宽高比。
-
-| 宽高比 | 导出分辨率 |
+| Aspect ratio | Width × height |
 |---|---|
 | 4:3 | 640×480 |
 | 16:9 | 640×360 |
@@ -189,26 +196,59 @@ H.264 编码，像素格式 `yuv420p`，恒定 30 fps，不含音轨。首帧为
 | 16:13 | 640×520 |
 | 5:4 | 640×512 |
 | 40:33 | 640×528 |
-| 53:30 | 848×480（原生分辨率，按 640 缩放高度为 362.26） |
+| 53:30 | 848×480 |
 
-- 宽高比以源视频实际解码出的帧尺寸为准，不采信源元数据声明的尺寸。
-- 上表是全部允许的分辨率。遇到表外的宽高比时先在本表登记，再导出：高度取 `640 × 高 / 宽`；它不是偶数整数时登记源的原生分辨率。
-- 源分辨率低于导出分辨率时同样缩放到表中尺寸。
+Only registered ratios are supported. To add one, use width 640 when the
+resulting height is an even integer. Otherwise register the native size.
+Update this table and `contract.RESOLUTIONS` together.
 
-## 6. Instruction
+## 6. Instructions
 
-instruction 用 LeRobot v3.0 的任务机制表达：逐帧表的 `task_index` 列给出该帧生效的指令，`meta/tasks.parquet` 把 `task_index` 映射到指令文本。
+Every frame has exactly one nonblank UTF-8 instruction. Join `task_index` to
+`meta/tasks.parquet`, where the text is the `task` index column. An episode
+with one instruction repeats the same index. For subtasks the latest start
+at or before the frame determines the text. The first text covers any prefix
+before its start. A transition exactly at frame time applies to that frame.
 
-- 每一帧都有且只有一条生效的指令，文本为非空 UTF-8。
-- 整集只有一句指令时，所有帧的 `task_index` 相同。
-- 源带有分段指令（子任务标注）时，每帧取其时刻所在区间的指令，`task_index` 在段与段之间切换。区间边界按第 3 节的帧时刻落到帧上。
+## 7. Episode metadata
 
-## 7. Episode 元数据
+Each row in `meta/episodes/` includes a unique string `episode_id` matching
+`[A-Za-z0-9_-]+`. Use it to trace a recording across cleaning. The integer
+`episode_index` is dense from zero within the current layout. Reports refer
+to this integer and must match the export version.
 
-`meta/episodes/` 每行一个 episode，使用 LeRobot v3.0 的标准列。本契约追加一列：
+`[dataset_from_index, dataset_to_index)` spans `length` global rows. Use
+`data/chunk_index` and `data/file_index` for the frame table. For each video
+key, `videos/<key>/` prefixes the file and chunk indexes and the time bounds
+`from_timestamp = 0` and `to_timestamp = length / 30`. The episode's `tasks`
+list summarizes texts. Only the frame table specifies when they apply.
 
-| 列 | 类型 | 含义 |
-|---|---|---|
-| `episode_id` | string | 该 episode 在源中的稳定标识，只含 `[A-Za-z0-9_-]`，数据集内唯一 |
+## Read an episode in Python
 
-`episode_index` 是 LeRobot 的连续整数序号，只在本数据集内有意义；`episode_id` 用来追溯源数据、对接异常报告和检查工具。
+Given a layout path in the shell variable `layout`, this reads the first frame
+and computes the next translation in the left tool's current axes. It works on
+the [four-frame example](../development.md#run-a-small-conversion-offline).
+
+```bash
+python - "$layout" <<'PY'
+from pathlib import Path
+import sys
+from loom_data.contract import Dataset
+
+dataset = Dataset(Path(sys.argv[1]))
+episode = dataset.episodes[0]
+state, instructions = dataset.frames(episode)
+position = state[:, :3]
+rotation = state[0, 3:12].reshape(3, 3, order="F")
+step = rotation.T @ (position[1] - position[0])
+print(episode["episode_id"], state.shape, instructions[0])
+print("Left opening", state[0, 12], "next displacement in metres", step)
+for camera in dataset.cameras:
+    path, first = dataset.video(episode, camera)
+    print(camera, path, first)
+PY
+```
+
+The reader returns an `N × 26` array in float64 for computation and N strings.
+On disk the state is float32. For frame `k`, use `state[k]`, `instructions[k]`
+and display frame `first + k` of each video. LOOM writes `first = 0`.

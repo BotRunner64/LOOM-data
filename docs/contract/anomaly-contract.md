@@ -1,115 +1,108 @@
-# 异常检测契约
+# Anomaly contract
 
-本文是异常检测的唯一契约，只规定三件事：检测什么、结果如何记录、检出的异常如何处理。
+A hand appears to jump 3 cm for two frames and then returns. If the surrounding
+poses are stable, that jump can become a spurious training target. If the
+hand is already moving, a two-frame change alone tells us much less.
 
-检测的对象是一个符合[导出契约](export-contract.md)的数据集，产物是一份异常报告。检测只做标记，不修改数据。处理直接修改数据集，被丢弃或被改动的 episode 原样另存一份。
+`check` reports intervals in the [exported state](export-contract.md#4-state-and-coordinate-frames).
+`clean` makes its own pass over state and changes the layout in place.
+Neither evaluates image content or the meaning of an instruction.
+The defaults are starting points for review. An empty report cannot certify a recording.
 
-## 1. 概览
+## Detection rules
 
-| `reason` | 报告什么 | 阈值 | 处理 | 定义 |
-|---|---|---|---|---|
-| `boundary_idle` | episode 开头或结尾一直没有动 | 超过 3 秒 | 裁剪 | 3.1 |
-| `internal_idle` | episode 中段一直没有动 | 超过 10 秒 | 丢弃 | 3.2 |
-| `eef_spike` | 某条臂的 EEF 跳开几帧又回到原处 | 1 到 4 帧，超过 2 cm 或 10° | 插值 | 3.3 |
-
-- 只看 state，不看 RGB 和 instruction。
-- 夹爪不参与尖峰检测：夹爪在几帧内开合再复位是正常动作。
-- 处理时先修复尖峰，再判定静止。
-- 本文的阈值都是待人工校准的初始值。**报告为空不代表数据已验证正常。**
-
-## 2. 定义
-
-**流**：四路 state 各是一个流。
-
-| 流 | 内容 | 比较的量 |
+| Reason | Default trigger at 30 fps | Cleaning decision |
 |---|---|---|
-| `left_eef`、`right_eef` | EEF 位姿 | 位置、朝向 |
-| `left_gripper`、`right_gripper` | 夹爪 | 开合 |
+| `boundary_idle` | More than 90 frames at either end | Trim a long end, normally retaining 30 idle frames |
+| `internal_idle` | More than 300 frames in an interior segment | Drop episode |
+| `eef_spike` | 1–4 frames away from a stable pose with a peak over 2 cm or 10° | Interpolate, or drop if more than five events |
 
-**帧**：沿用导出契约的帧序列，帧用 `frame_index` 指代。一段帧的时长是它的帧数除以 30 秒。
+### What counts as motion
 
-**变化**：一个流在两帧之间，有任意一个量的差超过容差，就说它**发生了变化**。
+Compare both hands to a reference frame. An episode moves if **any** quantity
+on either hand exceeds its tolerance. A stationary left arm is fine while the
+right gripper opens. All comparisons are strict, so equality stays within tolerance.
 
-| 量 | 差 | 容差 |
-|---|---|---|
-| 位置 | 欧氏距离 | 1 cm |
-| 朝向 | 最短旋转角 | 5° |
-| 开合 | 差的绝对值 | 0.05 |
+| Quantity | Distance | Default | Option |
+|---|---|---|---|
+| Mount position | Euclidean | 0.01 m | `--position-tolerance-m` |
+| Orientation | Shortest rotation angle | 5° | `--orientation-tolerance-deg` |
+| Opening | Absolute difference | 0.05 | `--openness-tolerance` |
 
-**动**：两帧之间只要有一个流发生了变化，就说 episode **动了**；四个流都没有变化，才是**没有动**。
+### Boundary idle
 
-## 3. 规则
+Compare consecutive frames from the start to frame zero until motion.
+Independently scan backward against the final frame. Report each end lasting
+more than `--max-boundary-idle-s` (3 seconds). If every frame stays within
+tolerance of the first, report at most one interval.
 
-### 3.1 首尾静止（`boundary_idle`）
+### Internal idle
 
-| 端 | 静止段 |
+Anchor a segment at its first frame. The first frame that moves relative to
+that anchor becomes the next anchor. Ignore the first and last segments.
+Report each remaining segment longer than `--max-internal-idle-s` (10 seconds).
+
+This distinction matters during slow motion. A hand advancing 2 mm per frame
+can exceed the 1 cm tolerance relative to its starting point even though every
+adjacent pair differs by only 2 mm.
+
+### EEF spike
+
+Test each arm independently. For an interval `[s, e)` the anchor is `a = s - 1`.
+All comparisons below use the pose at `a`.
+
+| Frames | Required behavior |
 |---|---|
-| 开头 | 从首帧起，相对**首帧**一直没有动的那些帧 |
-| 结尾 | 到末帧止，相对**末帧**一直没有动的那些帧 |
+| `a-3` through `a-1` | All three exist and stay within tolerance |
+| `s` through `e-1` | Each of 1–4 frames exceeds a motion tolerance. At least one exceeds `--position-spike-min-m` (0.02 m) or `--orientation-spike-min-deg` (10°). |
+| `e` through `e+2` | All three exist and return within tolerance |
 
-静止段超过 3 秒即报告，两端各自判定，各记一条。整个 episode 都没有动时只记一条。
+A lasting step, a longer excursion or insufficient stable context fails this
+test. Short excursions can span several output frames after resampling.
+Gripper opening can legitimately reverse quickly and is excluded from this rule.
 
-只要有一个流在动就不算静止，所以单臂任务里另一条臂全程不动不会被报告。
+## Cleaning order
 
-**处理**：被报告的一端只保留紧邻运动的 1 秒静止，其余的帧删除。整个 episode 都没有动时丢弃。
+1. Count spike intervals across both arms. Above `--max-spikes` (5), drop the
+   episode with reason `eef_spike`. Otherwise interpolate between frames
+   `s-1` and `e`, linearly for position and by SLERP for rotation.
+2. Recompute idle segments on the repaired state. A spike may have split one
+   long pause into two short ones. Drop the episode for any internal idle.
+3. Recompute the ends. Drop a completely motionless episode **even if it is
+   too short to trigger a report**. Also drop if both long ends meet or
+   overlap, or the proposed trim leaves fewer than two frames.
+4. At each flagged end keep `round(30 × keep_idle_s)` frames next to motion
+   (`--keep-idle-s` defaults to 1). Move the start backward to the latest
+   shared keyframe at or before it so every camera can be cut without
+   re-encoding. The actual retained interval may therefore be longer.
 
-### 3.2 中段静止（`internal_idle`）
+See [cleaning and recovery](../usage.md#clean-a-layout-in-place) for the
+originals and log. The implementations are [anomalies.py](../../src/loom_data/check/anomalies.py)
+and [clean.py](../../src/loom_data/check/clean.py).
 
-把 episode 切成首尾相接的段：第一段从首帧开始；逐帧向后看，遇到相对**本段第一帧**动了的帧，就从这一帧开始新的一段。
+## Read a report
 
-除第一段和最后一段外，超过 10 秒的段即报告，每段一条。
+The default `anomalies.jsonl` contains one JSON object per line in ascending
+`episode_index` and then `start_frame` order. For example, these two lines
+describe one affected episode.
 
-- 一段之内，每一帧相对段首都没有动。
-- 缓慢的持续运动会不断开启新的段，不会被当成静止。
-- 第一段和最后一段贴着首尾，由 3.1 负责。
-
-**处理**：丢弃整个 episode。
-
-### 3.3 EEF 尖峰（`eef_spike`）
-
-某条臂的 EEF 从帧 `a` 的位姿跳开，几帧之后又回到 `a` 的位姿。只看这一个流，左右臂各自判定。
-
-```text
-帧     a-3  a-2  a-1   a   a+1  a+2  a+3  a+4  a+5
-                            o----o
-        o----o----o----o              o----o----o
-        |  之前 3 帧   |     偏离     |之后 3 帧|
-```
-
-同时满足两项即报告：
-
-| 条件 | 判定 |
-|---|---|
-| 偏离 | `a` 之后连续 1 到 4 帧，每一帧相对 `a` 都发生了变化，其中至少一帧的位置差超过 2 cm 或朝向差超过 10° |
-| 前后稳定 | `a` 之前的 3 帧、偏离之后的 3 帧，相对 `a` 都没有变化 |
-
-- 区间是偏离的那 1 到 4 帧，`stream` 是发生尖峰的流。
-- 前后不足 3 帧时不报告。
-- 超过 4 帧的偏离、阶跃、运动途中的抖动都不是尖峰，不报告。
-
-> 为什么是 1 到 4 帧：源数据里一个样本的尖峰，重采样到 30 fps 后最多摊到 4 帧（15 fps 的源）。
-
-**处理**：区间内的位姿由区间的前一帧和后一帧插值得到，位置线性插值，朝向 slerp。一个 episode 的尖峰超过 5 条时丢弃。
-
-## 4. 报告
-
-报告是一个 JSONL 文件，默认为 `<数据集>/anomalies.jsonl`。每行一条记录，没有异常时是空文件。
-
-| 字段 | 类型 | 含义 |
-|---|---|---|
-| `episode_index` | int | episode 的 `episode_index` |
-| `reason` | string | 见第 1 节 |
-| `stream` | string 或 null | 尖峰所在的流；静止是整个 episode 的事，为 `null` |
-| `start_frame` | int | 区间第一帧的 `frame_index` |
-| `end_frame` | int | 区间最后一帧的下一帧 |
-
-```json
+```jsonl
 {"episode_index":3,"reason":"boundary_idle","stream":null,"start_frame":0,"end_frame":123}
 {"episode_index":3,"reason":"eef_spike","stream":"left_eef","start_frame":200,"end_frame":202}
 ```
 
-- 区间是左闭右开的 `[start_frame, end_frame)`，即逐帧表里 `frame_index` 从 `start_frame` 到 `end_frame − 1` 的行。
-- 只记录位置和原因，不记录数值。
-- 记录按 `episode_index`、`start_frame` 升序排列。
-- 报告覆盖数据集的全部 episode：没有记录的 episode 没有触发任何规则。
-- 新增规则只新增一个 `reason` 取值，字段不变。
+The first 123 frames are idle for 4.1 seconds. The left pose jumps on frames
+200 and 201. Inspect frames 199 and 202 to see the endpoints a repair would
+use. A report gives locations and reasons only.
+
+| Field | Type | Interpretation |
+|---|---|---|
+| `episode_index` | integer | Local index in the checked layout |
+| `reason` | string | One of the three rules below |
+| `stream` | string or null | `left_eef` or `right_eef` for a spike, null for whole-episode motion |
+| `start_frame` | integer | First affected frame, inclusive |
+| `end_frame` | integer | First frame outside the range, exclusive |
+
+Every successful report covers the full layout. No line for an episode means
+no rule fired. A zero-byte report is valid. A missing file means no report is
+available at that path. Regenerate reports after cleaning changes the indexing.
