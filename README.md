@@ -37,7 +37,7 @@ The source guides explain how each recording is interpreted and what evidence
 supports the conversion.
 
 - **Robot joint measurements** — [ABC-130K](docs/sources/abc130k.md) and [MolmoAct2](docs/sources/molmoact2.md)
-- **Handheld trackers** — [HiFi-UMI](docs/sources/hifi_umi.md) and [RealOmin](docs/sources/realomin.md)
+- **Handheld trackers** — [HiFi-UMI](docs/sources/hifi_umi.md)
 - **Robot end-effector poses** — [Galaxea](docs/sources/galaxea.md), [AgiBot World 2026](docs/sources/agibotworld2026.md) and [AgiBot World Beta](docs/sources/agibotworld_beta.md)
 
 ## Work with the data

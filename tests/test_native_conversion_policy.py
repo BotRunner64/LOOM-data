@@ -13,11 +13,10 @@ import numpy as np
 
 from support import convert, datasets, manifest
 from loom_data.convert import job as parallel
-from loom_data.sources import agibotworld_beta as beta, realomin
+from loom_data.sources import agibotworld_beta as beta
 from loom_data.convert.config import discover as discover_plan, make_config
 from loom_data.sources.policy import SourceDataError
 from test_convert_agibotworld_beta import make_source
-from test_convert_realomin import mcap, on_grid, reading
 
 
 def add_episode(root, index):
@@ -226,30 +225,12 @@ class NativeDropTests(unittest.TestCase):
             with self.assertRaisesRegex(parallel.StateError,'unfinished episodes'):parallel.finalize(root/'out')
             self.assertFalse((root/'out').exists())
 
-    def test_realomin_finalize_accepts_recorded_runtime_failure(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);mcap(root,'clean_bowl');mcap(root,'fold_towel')
-            ids={item['instruction']:episode_id for episode_id,item in realomin.discover(root/'raw')}
-            store=parallel.prepare(make_config('realomin',root/'raw', eef_offset=[0., 0., 0.]),root/'out')
-            original=realomin.convert_episode
-            def convert(source,destination,*args,**kwargs):
-                if source['instruction']=='clean bowl':raise OSError(errno.ENOSPC,'disk full')
-                return original(source,destination,*args,**kwargs)
-            with patch.object(realomin,'convert_episode',side_effect=convert),reading(on_grid(3)):
-                self.assertEqual(parallel.worker(root/'out',0,1),1)
-            parallel.finalize(root/'out')
-            self.assertTrue(store.published())
-            self.assertEqual(manifest(root/'out'),[{'episode_id':ids['fold towel']}])
-            s=summary(root/'out')
-            self.assertEqual((s['exported'],s['failed'],s['dropped'],s['unfinished']),(1,1,0,0))
-            self.assertTrue((store.work/'errors'/f"{ids['clean bowl']}.err").is_file())
-
     def test_finalize_refuses_to_publish_when_nothing_was_exported(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);mcap(root,'clean_bowl')
-            config=make_config('realomin',root/'raw', eef_offset=[0., 0., 0.])
+            root=Path(temporary);make_source(root/'raw')
+            config=make_config('agibotworld_beta',root/'raw')
             store=parallel.prepare(config,root/'out')
-            with patch.object(realomin,'convert_episode',side_effect=OSError(errno.ENOSPC,'disk full')):
+            with patch.object(beta,'convert_episode',side_effect=OSError(errno.ENOSPC,'disk full')):
                 self.assertEqual(parallel.worker(root/'out',0,1),1)
             with self.assertRaisesRegex(parallel.StateError,'nothing to publish'):parallel.finalize(root/'out')
             self.assertFalse((root/'out').exists());self.assertFalse(store.published())
@@ -257,8 +238,7 @@ class NativeDropTests(unittest.TestCase):
             self.assertEqual((s['exported'],s['failed'],s['dropped'],s['unfinished']),(0,1,0,0))
             # The failure stays retryable: a rerun (prepare, then workers) converts the episode and publishes.
             parallel.prepare(config,root/'out')
-            with reading(on_grid(3)):
-                self.assertEqual(parallel.worker(root/'out',0,1),0)
+            self.assertEqual(parallel.worker(root/'out',0,1),0)
             parallel.finalize(root/'out')
             self.assertEqual(manifest(root/'out'),[{'episode_id':store.ids[0]}])
 
@@ -321,23 +301,6 @@ class NativeDropTests(unittest.TestCase):
                 self.assertEqual(len(beta.discover(root,limit=1)),1)
                 tasks,_=discover_plan(make_config('agibotworld_beta',root,limit_episodes=1))
                 self.assertEqual(len(tasks),1)
-
-    def test_realomin_corrupt_mcap_drops_and_stage2_keeps_scene_instruction(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);source=root/'raw/Clutter Tidy-Up [Stage2]/00001/00001.mcap'
-            source.parent.mkdir(parents=True);source.write_bytes(b'not an MCAP')
-            self.assertEqual(realomin.discover(root/'raw')[0][1]['instruction'],'Clutter Tidy-Up [Stage2]')
-            s=convert_dropping_everything(self,'realomin',root/'raw',root/'out', eef_offset=[0., 0., 0.])
-            self.assertEqual(s['drop_reasons'],{'invalid_mcap':1})
-
-    def test_realomin_missing_side_is_a_data_drop(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);source=root/'raw/clean_bowl/1/1.mcap'
-            source.parent.mkdir(parents=True);source.touch()
-            with patch.object(realomin,'messages',return_value=iter(())),patch.object(realomin,'VideoWriter') as video:
-                s=convert_dropping_everything(self,'realomin',root/'raw',root/'out', eef_offset=[0., 0., 0.])
-            video.assert_not_called()
-            self.assertEqual(s['drop_reasons'],{'missing_state_stream':1})
 
 
 if __name__=='__main__':unittest.main()

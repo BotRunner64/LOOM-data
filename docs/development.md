@@ -39,7 +39,7 @@ transform. Keep the evidence for your choice alongside a regression test.
 6. Add `download/<key>.py`. The [download parser](../src/loom_data/download/__init__.py)
    imports every registered module. Supply `REPO_ID`, `MANIFEST`, `WORKERS`,
    `COMMANDS`, a module docstring and `add_arguments`. Follow
-   [RealOmin](../src/loom_data/download/realomin.py) for a sample downloader.
+   [ABC-130K](../src/loom_data/download/abc130k.py) for a sample downloader.
 7. Link a guide in the [source overview](../README.md#choose-a-source) and add the key to the
    [command guide](usage.md#source-keys-and-required-models). Record the
    raw schema, clock and rate, camera mapping, fixed reference, mount transform,
@@ -71,7 +71,7 @@ All sources recognize `unsupported_layout`, `sampling_gap` and
 |---|---|---|
 | `strict` | Fail malformed observations for diagnosis | ABC |
 | `skip` | Return `None` for a selection rule and supply `skip_reason` | Galaxea chassis motion |
-| `drop` | Classify known input defects with `SourceDataError` | RealOmin, AgiBot Beta |
+| `drop` | Classify known input defects with `SourceDataError` | AgiBot Beta |
 
 Keep disk, implementation and environment errors visible. Skips are completed
 decisions. Failures can be retried in another round.

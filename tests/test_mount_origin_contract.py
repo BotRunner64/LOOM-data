@@ -1,4 +1,4 @@
-"""Mount-origin migration: rigid transforms, every UMI entry point and resume."""
+"""Mount-origin migration: rigid transforms, HiFi-UMI entry points and resume."""
 import copy
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ import numpy as np
 
 from support import assert_conversion_fails, convert, read_export
 from loom_data.convert import job as parallel
-from loom_data.sources import hifi_umi, realomin
+from loom_data.sources import hifi_umi
 from loom_data.convert.config import make_config
 from loom_data.robot.kinematics import rpy_matrix
 from test_convert_hifi_umi import make_source, make_shard
@@ -35,15 +35,12 @@ class MountOriginTests(unittest.TestCase):
             root = Path(directory)
             source = root / 'raw'
             source.mkdir()
-            for dataset, kwargs in (
-                    ('hifi_umi', {'left_eef_offset': [0, 0]}),
-                    ('hifi_umi', {'left_eef_offset': [0, 0, 0], 'right_eef_offset': [0, 0, float('nan')]}),
-                    ('realomin', {'eef_offset': [0, float('inf'), 0]})):
-                with self.subTest(dataset=dataset, kwargs=kwargs), self.assertRaises(ValueError):
-                    make_config(dataset, source, **kwargs)
-            # Both UMI sources now have explicit, documented nominal defaults.
-            config = make_config('realomin', source)
-            np.testing.assert_allclose(config['params']['eef_offset'], realomin.DEFAULT_EEF_OFFSET)
+            for kwargs in (
+                    {'left_eef_offset': [0, 0]},
+                    {'right_eef_offset': [0, 0, float('nan')]},
+                    {'left_eef_offset': [0, float('inf'), 0]}):
+                with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                    make_config('hifi_umi', source, **kwargs)
             hifi_config = make_config('hifi_umi', source, left_eef_offset=[-.15, 0, 0])
             self.assertEqual(hifi_config['params']['eef_offsets'],
                              {'left': [-.15, 0, 0], 'right': [-.12, 0, 0]})

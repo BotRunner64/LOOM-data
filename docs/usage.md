@@ -59,7 +59,7 @@ before running it.
 Pass the key to `--dataset`. Each linked guide identifies the files to supply,
 how the mount is located and which observations the converter rejects.
 Install the [robot models](#robot-models) only where listed.
-All sources export both wrists. All except RealOmin also export a top or head view.
+All six sources export both wrist views and a top or head view.
 
 | Source guide | CLI key | How the pose is obtained | Model |
 |---|---|---|---|
@@ -68,7 +68,6 @@ All sources export both wrists. All except RealOmin also export a top or head vi
 | [HiFi-UMI-2K](sources/hifi_umi.md#convert-this-source) | `hifi_umi` | Tracked hand, nominal 12 cm offset | None |
 | [Galaxea Open-World Dataset](sources/galaxea.md#convert-this-source) | `galaxea` | Recorded pose with torso motion accounted for | R1 Lite / Pro |
 | [AgiBot World 2026](sources/agibotworld2026.md#convert-this-source) | `agibotworld2026` | Recorded flange and waist joints | G2 |
-| [10Kh-RealOmin-OpenData](sources/realomin.md#convert-this-source) | `realomin` | Visual-inertial tracking and a fixed mount transform | None |
 | [AgiBot World Beta](sources/agibotworld_beta.md#convert-this-source) | `agibotworld_beta` | Recorded flange including waist motion | None |
 
 ## Pick the right directory
@@ -133,7 +132,6 @@ loom-data robot fk --dataset Galaxea-Open-World-Dataset --robot-type r1pro --lin
 For conversion, `--model-dir` points to `yam/` for ABC and MolmoAct2,
 `agibot_g2/` for AgiBot 2026, or the parent of both Galaxea packages.
 `loom-data robot show` opens the MuJoCo preview with the `model-preview` extra.
-[RealOmin](sources/realomin.md) includes a separate geometry check.
 
 ## Convert local data
 

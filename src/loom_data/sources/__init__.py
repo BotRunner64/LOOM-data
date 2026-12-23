@@ -8,7 +8,6 @@ TITLES = {
     'hifi_umi': 'HiFi-UMI-2K',
     'galaxea': 'Galaxea-Open-World-Dataset',
     'agibotworld2026': 'AgiBotWorld2026',
-    'realomin': '10Kh-RealOmin-OpenData',
     'agibotworld_beta': 'AgiBotWorld-Beta',
 }
 NAMES = tuple(TITLES)
