@@ -14,7 +14,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from support import IDENTITY_POSE, make_dataset
-from loom_data import contract
+from loom_data import annotations, contract
 from loom_data.sync import frame_ns
 from loom_data.viewer.server import (
     EpisodeIndex, FrameReader, read_anomalies, read_episode, serve,
@@ -176,6 +176,31 @@ class ExportViewerTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             index.record('fourth')
 
+    def test_catalog_pages_resolve_duplicate_ids_across_layouts(self):
+        first = self.root
+        second = first.parent / 'second'
+        other = make_dataset(second, still('sample', 'last'))
+        annotations.write(second / 'annotations.parquet', other.episodes, [
+            dict(episode_id='sample', type='task', start=0, end=2, text='Second goal')])
+        self.root = first.parent / 'layouts.json'
+        self.root.write_text(json.dumps([
+            dict(source='a', path=str(first), episodes=1),
+            dict(source='a', path=str(second), episodes=2),
+            dict(source='b', path=str(first), episodes=1),
+        ]))
+        page = json.loads(self.request('/api/dataset?limit=2')[1])
+        self.assertEqual(page['sources'], {'a': 3, 'b': 1})
+        self.assertEqual(page['episodes'], ['0:sample', '1:sample'])
+        self.assertEqual(page['goals'], [None, 'Second goal'])
+        self.assertEqual(json.loads(self.request('/api/episodes?offset=1')[1])['episodes'],
+                         ['1:sample', '1:last'])
+        self.assertEqual(json.loads(self.request('/api/episodes?source=b')[1])['episodes'], ['2:sample'])
+        episode = json.loads(self.request('/api/episode?id=1%3Asample')[1])
+        self.assertEqual(episode['episode_id'], 'sample')
+        self.assertEqual(episode['annotations'][0]['text'], 'Second goal')
+        for bad in ('/api/episode?id=-1:sample', '/api/episode?id=3:sample', '/api/episodes?source=z'):
+            self.assertEqual(self.request(bad)[0], 400)
+
     def test_episode_pages_respect_custom_limits(self):
         self.rebuild(still('Alpha_1', 'other', 'alpha_2', 'alpha_3'))
         page = json.loads(self.request('/api/episodes?offset=1&limit=1')[1])
@@ -202,6 +227,19 @@ class ExportViewerTests(unittest.TestCase):
         status, body, _ = self.request('/api/episode?id=sample')
         self.assertEqual(status, 400)
         self.assertIn(b'exceeds episode length', body)
+
+    def test_annotations_supersede_frame_text_even_in_gaps(self):
+        episodes = contract.Dataset(self.root).episodes
+        path = self.root / 'annotations.parquet'
+        step = dict(type='subtask', start=1, end=3, text='Move the cup.')
+        for rows in ([], [step]):
+            annotations.write(path, episodes, [dict(row, episode_id='sample') for row in rows])
+            payload = json.loads(self.request('/api/episode?id=sample')[1])
+            self.assertEqual(payload['annotations'], rows)
+            self.assertNotIn('instructions', payload)
+        goal = dict(episode_id='sample', type='task', start=0, end=4, text='Serve water.')
+        annotations.write(path, episodes, [goal])
+        self.assertEqual(json.loads(self.request('/api/dataset')[1])['goals'], ['Serve water.'])
 
     def test_episode_payload_is_derived_from_the_frame_table(self):
         index = EpisodeIndex(self.root)

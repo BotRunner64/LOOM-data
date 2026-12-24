@@ -279,10 +279,21 @@ loom-data view "$layout" --anomalies "$report"
 
 Open the printed URL, normally `http://127.0.0.1:8765/`. Keep the trailing slash
 through port proxies. Change the listener with `--host` and `--port`.
-The viewer reads only the export and loads the report at startup. Restart it
-after a new check.
+The viewer loads the report and optional [text annotations](contract/text-annotations.md)
+at startup. Restart it after changes.
 
-Filter by episode, reason or stream. Select a range, pause and use the arrow
+**Text** shows the episode instruction and highlights the current subtask.
+Click any interval, including a gap, to seek to its first frame. **State**
+switches back to curves and poses. The viewer opens `$layout/annotations.parquet`
+by default. Pass `--annotations FILE` for another revision. Without a file,
+Text shows the original frame instructions.
+
+To browse a full export, run `loom-data view /path/to/layouts.json`. Each entry
+in the JSON array gives a `source`, absolute layout `path` and `episodes` count.
+Choose a source and an episode, or use **Random** within that source. The URL
+restores the selection while the catalog order stays unchanged.
+
+Filter the anomaly report by episode, reason or stream. Select a range, pause and use the arrow
 keys with focus on the images or curves. Select a thumbnail to switch the main
 camera. The curves and poses follow its displayed frame. Browsers without H.264
 playback can fall back to frame images.

@@ -194,20 +194,49 @@
   }
   .camera video, .camera.show-video img { display: none; }
   .camera.show-video video { display: block; }
+  .mode { display: flex; padding: 3px; border: 1px solid var(--line); border-radius: 10px; }
+  .mode button { padding: 6px 12px; border: 0; min-height: 30px; border-radius: 7px; background: none;
+    color: var(--muted); font-size: 14px; font-weight: 600; cursor: pointer; }
+  .mode [aria-pressed=true] { background: var(--bg); color: var(--accent); }
+  .workspace:not(.reading) .text-panel, .reading :is(.curve-panel, .pose-panel) { display: none; }
+  .text-panel { padding: 18px; overflow: auto; }
+  .text-panel :is(h2, h3) { color: var(--muted); font-size: 14px; margin-bottom: 10px; }
+  .goal { margin: 0 0 20px; font-size: 20px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+  .steps { display: grid; grid-auto-rows: max-content; gap: 6px; position: relative; overflow: auto; flex-shrink: 1; }
+  .steps button { display: grid; grid-template-columns: 8em 1fr; gap: 10px; border: 1px solid transparent;
+    color: inherit; padding: 12px; border-radius: 9px; background: var(--bg); cursor: pointer; text-align: left;
+    line-height: 1.5; overflow-wrap: anywhere; }
+  .steps button span { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); padding-top: 2px; }
+  .steps .missing { color: var(--muted); border: 1px dashed var(--line); background: transparent; }
+  .steps button:hover, .steps [aria-current] { border-color: var(--accent); }
+  .steps [aria-current] { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+  .steps [aria-current] span { color: var(--accent); font-weight: 600; }
+  @media (min-width: 700px) {
+    .text-panel { grid-area: 1 / 2 / 3 / 3; }
+  }
+  @media (min-width: 700px) and (max-aspect-ratio: 1/1) {
+    .text-panel { grid-area: 2 / 1 / 4 / 2; }
+  }
+  @media (max-width: 699px) {
+    .mode { flex-direction: column; }
+    .steps button { grid-template-columns: 1fr; gap: 2px; }
+  }
 </style>
 <div class="app">
   <header class="masthead">
     <div><p class="eyebrow">LOOM-data</p><h1>Exported Data Inspector</h1></div>
     <div class="episode-browser">
+      <select id="source" aria-label="Data source" hidden></select>
       <label class="field" for="episode">Episode <select id="episode" disabled></select></label>
       <div class="episode-pages">
+        <button id="episode-random" type="button" hidden>Random</button>
         <button id="episode-prev" type="button" aria-label="Previous episode page" disabled>← Previous</button>
         <span id="episode-count" role="status">Loading episodes…</span>
         <button id="episode-next" type="button" aria-label="Next episode page" disabled>Next →</button>
       </div>
     </div>
   </header>
-  <p class="task"><span>Current instruction</span><strong id="instruction" aria-live="polite">Loading…</strong></p>
+  <p class="task"><span id="current-label">Current instruction</span><strong id="instruction" aria-live="polite">Loading…</strong></p>
   <section id="anomaly-review" class="anomaly-review" aria-label="Anomaly review" hidden>
     <div class="anomaly-toolbar">
       <strong>Anomalies</strong>
@@ -248,12 +277,22 @@
       <div id="anomaly-marks" aria-label="Anomalies on the episode timeline"></div>
       <div class="scrub-label"><span>Timeline</span><output id="time">0.000 s</output></div>
     </div>
+    <div class="mode" role="group" aria-label="Inspector panel">
+      <button id="text-mode" aria-pressed="false">Text</button>
+      <button id="state-mode" aria-pressed="true">State</button>
+    </div>
   </div>
   <p id="error" role="alert"></p>
   <main class="workspace">
     <section class="video-panel surface" aria-labelledby="video-title">
       <div class="panel-heading"><h2 id="video-title">Video <span id="camera-name"></span></h2></div>
       <div class="video-content"><div id="primaryCamera"></div><div id="otherCameras" class="filmstrip"></div></div>
+    </section>
+    <section class="text-panel surface" aria-label="Instructions">
+      <h2>Episode instruction</h2>
+      <p class="goal"></p>
+      <h3>Subtasks</h3>
+      <div class="steps"></div>
     </section>
     <section class="curve-panel surface" aria-labelledby="curve-title">
       <div class="panel-heading curve-heading"><h2 id="curve-title">State curves</h2><output id="curve-time"></output></div>
@@ -284,6 +323,7 @@ import {Pose3D} from './pose3d.js';
 import {StateCurves} from './state_curves.js';
 import {adjacentSampleTime, sampleIndex} from './navigation.js';
 import {AnomalyReview} from './anomalies.js';
+import {Instructions} from './instructions.js';
 import {EpisodeBrowser} from './episodes.js';
 const $ = id => document.getElementById(id);
 let data = null, currentNs = 0, playing = false, playbackOriginMs = 0, generation = 0;
@@ -291,7 +331,7 @@ let primaryCameraId = null, secondaryTimer = null, lastSecondaryNs = null;
 let poseViews = {}, cameraCards = {}, videos = {};
 let nativePlayback = false;
 const seconds = ns => (ns / 1e9).toFixed(2) + ' s';
-const episodeBrowser = new EpisodeBrowser({select: $('episode'),
+const episodeBrowser = new EpisodeBrowser({select: $('episode'), source: $('source'), random: $('episode-random'),
   previous: $('episode-prev'), next: $('episode-next'), status: $('episode-count')}, id => load(id));
 const review = new AnomalyReview($('anomaly-review'), $('anomaly-marks'), (record, startNs) => {
   setPlaying(false);
@@ -299,6 +339,17 @@ const review = new AnomalyReview($('anomaly-review'), $('anomaly-marks'), (recor
   if (data?.episode_id === record.episode_id) { currentNs = startNs; render(); }
   else load(record.episode_id, startNs);
 });
+const instructions = new Instructions(document.querySelector('.text-panel'), value => {
+  if (!data) return;
+  setPlaying(false); currentNs = value; render();
+});
+function showText(enabled) {
+  document.querySelector('.workspace').classList.toggle('reading', enabled);
+  $('text-mode').setAttribute('aria-pressed', String(enabled));
+  $('state-mode').setAttribute('aria-pressed', String(!enabled));
+}
+$('text-mode').onclick = () => showText(true);
+$('state-mode').onclick = () => showText(false);
 const curveView = new StateCurves($('curve-canvas'), $('curve-controls'), $('curve-time'), $('curve-marker'), value => {
   if (!data) return;
   setPlaying(false); currentNs = value; render();
@@ -306,6 +357,9 @@ const curveView = new StateCurves($('curve-canvas'), $('curve-controls'), $('cur
 function setPlaying(value) {
   playing = value;
   if (playing && nativePlayback) {
+    for (const [camera, video] of Object.entries(videos)) {
+      if (!video.hasAttribute('src')) video.src = videoUrl(data, camera);
+    }
     seekVideos();
     startVideo(primaryCameraId);
   } else if (playing) {
@@ -350,6 +404,9 @@ function showVideoFrame(camera, time) {
   currentNs = stream.times[Math.min(index, stream.frames - 1)];
   if (index >= stream.frames - 1) setPlaying(false);
   render();
+}
+function videoUrl(episode, camera) {
+  return './api/video?' + new URLSearchParams({id: episode.key, camera});
 }
 function setupVideo(camera, episode, primary) {
   const video = document.createElement('video');
@@ -397,7 +454,8 @@ function setupVideo(camera, episode, primary) {
     };
     video.requestVideoFrameCallback(presented);
   }
-  if (nativePlayback) video.src = './api/video?' + new URLSearchParams({id: episode.episode_id, camera});
+  // In the catalog, preview individual frames until playback is requested.
+  if (nativePlayback && !episodeBrowser.page.source) video.src = videoUrl(episode, camera);
   return video;
 }
 function frameUrl(id, camera, index, width) {
@@ -445,7 +503,7 @@ function requestCameraFrame(camera, index) {
     // Coalesce scrubs: finish the in-flight decode, then request the newest sample.
     img.dataset.loading = '1'; img.dataset.request = request;
     img.dataset.requestNs = data.cameras[camera].times[index];
-    img.src = frameUrl(data.episode_id, camera, index, width);
+    img.src = frameUrl(data.key, camera, index, width);
   }
 }
 function renderSecondaryCameras() {
@@ -479,11 +537,9 @@ function render() {
   const shownNs = playing && !nativePlayback && primaryImage?.dataset.sampleNs ? Number(primaryImage.dataset.sampleNs) : currentNs;
   const end = Math.max(data.end_ns, 1);
   $('timeline').value = Math.round(shownNs / end * 1000);
-  $('time').textContent = seconds(shownNs) + ' / ' + seconds(data.end_ns);
+  $('time').textContent = seconds(shownNs) + ' / ' + seconds(data.cameras[primaryCameraId].frames * 1e9 / 30);
   curveView.setCurrentTime(shownNs);
-  const active = data.instructions.find(ins => ins.start_ns <= shownNs &&
-    (shownNs < ins.end_ns || shownNs === data.end_ns && ins.end_ns === data.end_ns));
-  const instruction = active ? active.text : 'No instruction for this time range';
+  const instruction = instructions.show(sampleIndex(data.cameras[primaryCameraId].times, shownNs)) ?? 'Not annotated';
   if ($('instruction').textContent !== instruction) $('instruction').textContent = instruction;
   if (playing && nativePlayback) {
     document.getElementById('meta-' + primaryCameraId).textContent = 'Sampled at ' + seconds(shownNs);
@@ -491,7 +547,7 @@ function render() {
       if (camera !== primaryCameraId && !video.paused && !video.seeking &&
           Math.abs(video.currentTime - mediaTime(camera)) > 0.15) video.currentTime = mediaTime(camera);
     }
-  } else if (nativePlayback) {
+  } else if (nativePlayback && videos[primaryCameraId].hasAttribute('src')) {
     seekVideos();
   } else {
     if (primaryImage) requestCameraFrame(primaryCameraId, sampleIndex(data.cameras[primaryCameraId].times, currentNs));
@@ -519,6 +575,9 @@ function setup(episode, startNs = 0) {
   videos = {};
   nativePlayback = Boolean(document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"'));
   data = episode; currentNs = startNs; setPlaying(false);
+  if (!instructions.rows) showText(Boolean(episode.annotations));
+  $('current-label').textContent = episode.annotations ? 'Current subtask' : 'Current instruction';
+  instructions.load(episode);
   curveView.setEpisode(episode);
   review.setEpisode(episode);
   $('primaryCamera').replaceChildren(); $('otherCameras').replaceChildren(); $('poses').replaceChildren();
@@ -579,13 +638,23 @@ async function load(id, startNs = 0) {
   }
   $('play').disabled = true; $('timeline').disabled = true;
   $('error').textContent = '';
+  instructions.list.replaceChildren();
+  instructions.panel.querySelector('.goal').textContent = '';
   $('instruction').textContent = 'Loading…';
   try {
     const res = await fetch('./api/episode?id=' + encodeURIComponent(id));
     if (!res.ok) throw new Error(await res.text());
     const episode = await res.json();
     if (token === generation) {
+      episode.key = id;
       setup(episode, startNs);
+      const page = episodeBrowser.page;
+      if (page.source) {
+        const url = new URL(location.href);
+        url.searchParams.set('source', page.source);
+        url.searchParams.set('index', page.offset + page.episodes.indexOf(id));
+        history.replaceState(null, '', url);
+      }
       $('play').disabled = false; $('timeline').disabled = false;
     }
   } catch (error) {
@@ -639,10 +708,10 @@ document.addEventListener('keydown', event => {
   currentNs = adjacentSampleTime(times, currentNs, event.key === 'ArrowLeft' ? -1 : 1);
   render();
 });
-episodeBrowser.initialize().then(dataset => {
+episodeBrowser.initialize(new URLSearchParams(location.search)).then(dataset => {
   if (!dataset) return;
   review.setReport(dataset.anomalies ?? null);
-  load(dataset.episodes[0]);
+  load(episodeBrowser.selectedId);
 }).catch(error => {
   $('instruction').textContent = 'Failed to load episode list';
   $('episode-count').textContent = 'Failed to load episodes';

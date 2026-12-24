@@ -117,3 +117,25 @@ test('initial loading and pagination retain a notebook port-proxy prefix', async
   assert.equal(requests[2].searchParams.get('offset'), '0');
   assert.equal(status.textContent, '1–100 of 130,849');
 });
+
+test('catalog links, source switches and random picks select the right layout', async () => {
+  const elements = Object.fromEntries(['select', 'previous', 'next', 'status', 'source', 'random']
+    .map(id => [id, new Element()]));
+  const selected = [];
+  const browser = new EpisodeBrowser(elements, id => selected.push(id));
+  const sources = {a: 1, b: 110};
+  globalThis.fetch = async url => {
+    const params = new URL(url, 'http://localhost').searchParams;
+    const source = params.get('source');
+    const data = page(Number(params.get('offset')), sources[source]);
+    return response({...data, sources, source, episodes: data.episodes.map(id => source + ':' + id)});
+  };
+  await browser.initialize(new URLSearchParams('source=b&index=108'));
+  assert.equal(elements.select.value, 'b:episode_108');
+  assert.equal(elements.select.options[8].text, 'episode_108');
+  elements.source.value = 'a';
+  await elements.source.events.change();
+  assert.equal(elements.select.value, 'a:episode_0');
+  await elements.random.events.click();
+  assert.deepEqual(selected, ['a:episode_0', 'a:episode_0']);
+});

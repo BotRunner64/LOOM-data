@@ -1,6 +1,9 @@
 """Local viewer for the exported dataset contract."""
 
 import argparse
+from bisect import bisect_right
+from functools import lru_cache
+import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
@@ -11,6 +14,7 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
+from loom_data.annotations import Annotations
 from loom_data.contract import STATE_NAMES, STATE_SLICES, Dataset, frame_times, instruction_intervals, is_pose
 
 HERE = Path(__file__).resolve().parent
@@ -21,15 +25,28 @@ MAX_EPISODE_PAGE_SIZE = 200
 class EpisodeIndex:
     """Episode lookup of one exported dataset; the export tree is only read."""
 
-    def __init__(self, root):
+    def __init__(self, root, annotations_path=None):
         self.dataset = Dataset(root)
         self.by_id = {episode['episode_id']: episode for episode in self.dataset.episodes}
         self.total = len(self.by_id)
+        if annotations_path is None and (root / 'annotations.parquet').is_file():
+            annotations_path = root / 'annotations.parquet'
+        self.annotations = Annotations(annotations_path, self.dataset.episodes) if annotations_path else None
 
     def page(self, query):
         offset, limit = episode_page_bounds(query)
-        return {'episodes': [e['episode_id'] for e in self.dataset.episodes[offset:offset + limit]],
-                'total': self.total, 'offset': offset, 'limit': limit}
+        ids = [e['episode_id'] for e in self.dataset.episodes[offset:offset + limit]]
+        result = {'episodes': ids, 'total': self.total, 'offset': offset, 'limit': limit}
+        if self.annotations is not None:
+            result['goals'] = [self.goal(eid) for eid in ids]
+        return result
+
+    def goal(self, eid):
+        if self.annotations is not None:
+            return next((r['text'] for r in self.annotations.get(eid) if r['type'] == 'task'), None)
+
+    def resolve(self, key):
+        return self, self.record(key)
 
     def record(self, episode_id):
         return self.by_id[episode_id]
@@ -40,6 +57,59 @@ class EpisodeIndex:
 
     def close(self):
         pass
+
+
+class Catalog:
+    """Page across layouts by source, opening only layouts touched by a request."""
+
+    def __init__(self, manifest):
+        self.layouts = json.loads(manifest.read_text(encoding='utf-8'))
+        self.sources = {}
+        self.ends = {}
+        for i, row in enumerate(self.layouts):
+            source = row['source']
+            if not source or row['episodes'] <= 0:
+                raise ValueError('Invalid source or episode count')
+            self.sources[source] = self.sources.get(source, 0) + row['episodes']
+            self.ends.setdefault(source, []).append((self.sources[source], i))
+        if not self.sources:
+            raise ValueError('Empty layout catalog')
+        self.open = lru_cache(maxsize=32)(self._open)
+
+    def _open(self, i):
+        if not 0 <= i < len(self.layouts):
+            raise KeyError(i)
+        row = self.layouts[i]
+        path = Path(row['path'])
+        index = EpisodeIndex(path)
+        if index.total != row['episodes']:
+            raise ValueError(f'Outdated episode count for {path}')
+        return index
+
+    def page(self, query):
+        offset, limit = episode_page_bounds(query)
+        source = query.get('source', [next(iter(self.sources))])[0]
+        ends = self.ends[source]
+        cursor = bisect_right(ends, offset, key=lambda item: item[0])
+        ids, goals = [], []
+        while cursor < len(ends) and len(ids) < limit:
+            end, i = ends[cursor]
+            index = self.open(i)
+            start = max(0, offset - (end - index.total))
+            for episode in index.dataset.episodes[start:start + limit - len(ids)]:
+                eid = episode['episode_id']
+                ids.append(f'{i}:{eid}')
+                goals.append(index.goal(eid))
+            cursor += 1
+        return {'sources': self.sources, 'source': source, 'episodes': ids, 'goals': goals,
+                'total': self.sources[source], 'offset': offset, 'limit': limit}
+
+    def resolve(self, key):
+        i, eid = key.split(':', 1)
+        return self.open(int(i)).resolve(eid)
+
+    def close(self):
+        self.open.cache_clear()
 
 
 def episode_page_bounds(query):
@@ -83,7 +153,7 @@ def read_anomalies(root, path, episode_id_at=None):
     return records
 
 
-def read_episode(dataset, episode):
+def read_episode(dataset, episode, annotations=None):
     """One episode as the page consumes it: every stream on the shared 30 fps frame clock."""
     state, texts = dataset.frames(episode)
     times = frame_times(len(state)).tolist()
@@ -99,8 +169,13 @@ def read_episode(dataset, episode):
         cameras[camera] = {'times': times, 'frames': len(times)}
         if first:
             cameras[camera]['first_frame'] = first
-    return {'episode_id': episode['episode_id'], 'instructions': instruction_intervals(texts),
-            'streams': streams, 'cameras': cameras, 'end_ns': times[-1]}
+    eid = episode['episode_id']
+    payload = {'episode_id': eid, 'streams': streams, 'cameras': cameras, 'end_ns': times[-1]}
+    if annotations is None:
+        payload['instructions'] = instruction_intervals(texts)
+    else:
+        payload['annotations'] = annotations.get(eid)
+    return payload
 
 
 class FrameReader:
@@ -196,24 +271,25 @@ class FrameReader:
         return self.last_images[width]
 
 
-def serve(root, host, port, anomalies_path=None):
-    episode_index = EpisodeIndex(root)
-    dataset = episode_index.dataset
-    try:
+def serve(root, host, port, anomalies_path=None, annotations_path=None):
+    if root.is_file():
+        if anomalies_path or annotations_path:
+            raise ValueError('Annotation and anomaly overrides require one layout')
+        episode_index = Catalog(root)
+        anomalies = None
+    else:
+        episode_index = EpisodeIndex(root, annotations_path)
         if anomalies_path is None and (root / 'anomalies.jsonl').is_file():
             anomalies_path = root / 'anomalies.jsonl'
         anomalies = read_anomalies(root, anomalies_path, episode_index.episode_id_at) \
             if anomalies_path is not None else None
-    except Exception:
-        episode_index.close()
-        raise
     readers = {}
     readers_lock = Lock()
     static_files = {
         '/': ((HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8'),
         **{'/' + name: ((HERE / name).read_bytes(), 'text/javascript; charset=utf-8')
-           for name in ('pose3d.js', 'state_curves.js', 'navigation.js', 'anomalies.js', 'episodes.js', 'vendor/three.module.min.js',
-                        'vendor/three.core.min.js')},
+           for name in ('pose3d.js', 'state_curves.js', 'navigation.js', 'anomalies.js', 'episodes.js', 'instructions.js',
+                        'vendor/three.module.min.js', 'vendor/three.core.min.js')},
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -224,6 +300,10 @@ def serve(root, host, port, anomalies_path=None):
         def reply(self, status, body, content_type):
             try:
                 self.send_response(status)
+                if (len(body) > 4096 and content_type.startswith(('application/json', 'text/'))
+                        and 'gzip' in getattr(self, 'headers', {}).get('Accept-Encoding', '')):
+                    body = gzip.compress(body, compresslevel=1)
+                    self.send_header('Content-Encoding', 'gzip')
                 self.send_header('Content-Type', content_type)
                 self.send_header('Content-Length', str(len(body)))
                 self.send_header('Cache-Control', 'no-store')
@@ -293,7 +373,8 @@ def serve(root, host, port, anomalies_path=None):
                         payload['anomalies'] = anomalies
                 elif parsed.path == '/api/episode':
                     episode_id = query['id'][0]
-                    payload = read_episode(dataset, episode_index.record(episode_id))
+                    layout, episode = episode_index.resolve(episode_id)
+                    payload = read_episode(layout.dataset, episode, layout.annotations)
                     frames = len(payload['streams'][STATE_NAMES[0]]['times'])
                     if any(record['end_frame'] > frames for record in (anomalies or [])
                            if record['episode_id'] == episode_id):
@@ -301,7 +382,8 @@ def serve(root, host, port, anomalies_path=None):
                 elif parsed.path in ('/api/frame', '/api/video'):
                     episode_id = query['id'][0]
                     camera = query['camera'][0]
-                    episode = episode_index.record(episode_id)
+                    layout, episode = episode_index.resolve(episode_id)
+                    dataset = layout.dataset
                     if camera not in dataset.cameras:
                         raise KeyError(camera)
                     path, first = dataset.video(episode, camera)
@@ -316,9 +398,9 @@ def serve(root, host, port, anomalies_path=None):
                         raise ValueError('Invalid frame width')
                     index += first
                     with readers_lock:
-                        reader = readers.get(path)
+                        reader = readers.get(camera)
                         if reader is None:
-                            reader = readers[path] = FrameReader()
+                            reader = readers[camera] = FrameReader()
                     self.reply(200, reader.get(path, index, width), 'image/jpeg')
                     return
                 else:
@@ -342,14 +424,16 @@ def serve(root, host, port, anomalies_path=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='loom-data view', description=__doc__.split('\n\n')[0])
-    parser.add_argument('dataset', type=Path, help='Exported dataset root')
+    parser.add_argument('dataset', type=Path, help='Exported layout directory or layouts.json catalog')
+    parser.add_argument('--annotations', type=Path,
+                        help='Text annotations (default: <dataset>/annotations.parquet if present)')
     parser.add_argument('--anomalies', type=Path,
                         help='Anomaly JSONL report (default: <dataset>/anomalies.jsonl if present)')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args(argv)
     try:
-        serve(args.dataset.resolve(), args.host, args.port, args.anomalies)
+        serve(args.dataset.resolve(), args.host, args.port, args.anomalies, args.annotations)
     except KeyboardInterrupt:
         parser.exit(130, 'Viewer stopped.\n')
     except (OSError, ValueError, KeyError) as exc:

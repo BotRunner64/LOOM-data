@@ -204,6 +204,10 @@ Update this table and `contract.RESOLUTIONS` together.
 
 ## 6. Instructions
 
+The optional [text annotations](text-annotations.md) separate episode goals
+from timed subtasks and allow gaps. The LeRobot frame table keeps its original
+single instruction per frame.
+
 Every frame has exactly one nonblank UTF-8 instruction. Join `task_index` to
 `meta/tasks.parquet`, where the text is the `task` index column. An episode
 with one instruction repeats the same index. For subtasks the latest start

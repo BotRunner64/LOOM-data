@@ -44,4 +44,5 @@ supports the conversion.
 
 - [Run a conversion](docs/usage.md) or [add a source](docs/development.md#add-a-source).
 - [Read a LeRobot episode](docs/contract/export-contract.md#read-an-episode-in-python) or [inspect it in the viewer](docs/usage.md#inspect-a-layout).
+- [Read task and subtask annotations](docs/contract/text-annotations.md).
 - [Review anomaly and cleaning rules](docs/contract/anomaly-contract.md) or [pack videos for training](docs/usage.md#pack-videos-for-training).
