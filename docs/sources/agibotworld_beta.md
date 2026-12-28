@@ -6,7 +6,7 @@ Adding the [2026 waist transform](agibotworld2026.md) would count it twice.
 The [Beta adapter](../../src/loom_data/sources/agibotworld_beta.py) needs no
 model assets.
 
-[Convert this source](#convert-this-source) · [Export contract](../contract/export-contract.md)
+[Convert this source](#convert-this-source) · [Trajectory contract](../contract/data/trajectory.md)
 
 ## Interpret a state row
 
@@ -24,7 +24,7 @@ model assets.
 at [six samples of episode 881865](../../tests/fixtures/agibotworld_beta_pose_samples.json)
 matched the recorded orientations. Translation differed by a constant −0.3 m
 Z offset plus micrometre-scale residuals. Keep the recorded origin. A constant reference shift
-cancels in [body-frame motion](../contract/export-contract.md#what-stays-fixed).
+cancels in [body-frame motion](../contract/data/trajectory.md#what-stays-fixed).
 
 ### Mount and tool axes
 
@@ -75,7 +75,7 @@ still runs per episode.
 The HDF5 clock determines timing. Pair displayed frame `i` with row `i` as in
 the [Alpha reader](https://huggingface.co/datasets/agibot-world/AgiBotWorld-Alpha/blob/main/scripts/convert_to_lerobot.py).
 Infer the rate from positive timestamp intervals and use the
-[row-aligned rule](../contract/export-contract.md#row-aligned-input).
+[row-aligned rule](../contract/data/trajectory.md#row-aligned-input).
 The MP4's nominal 30 fps and zero-based PTS alone cannot establish acquisition times.
 
 Select `head_color`, `hand_left_color` and `hand_right_color` for `top`,

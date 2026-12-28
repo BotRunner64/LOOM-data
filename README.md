@@ -27,7 +27,8 @@ either recording puts the origin of the room. Keeping the full trajectory
 also lets the learner choose how far ahead to predict, from the first
 moment of the turn to the whole twist.
 
-[Understand the representation](docs/contract/export-contract.md) ·
+[Trajectory contract](docs/contract/data/trajectory.md) ·
+[Video contract](docs/contract/data/video.md) ·
 [Convert a sample](docs/usage.md#convert-a-sample) ·
 [Try it offline](docs/development.md#run-a-small-conversion-offline)
 
@@ -43,6 +44,6 @@ supports the conversion.
 ## Work with the data
 
 - [Run a conversion](docs/usage.md) or [add a source](docs/development.md#add-a-source).
-- [Read a LeRobot episode](docs/contract/export-contract.md#read-an-episode-in-python) or [inspect it in the viewer](docs/usage.md#inspect-a-layout).
-- [Read task and subtask annotations](docs/contract/text-annotations.md).
-- [Review anomaly and cleaning rules](docs/contract/anomaly-contract.md) or [pack videos for training](docs/usage.md#pack-videos-for-training).
+- [Read a LeRobot episode](docs/contract/data/trajectory.md#read-an-episode-in-python) or [inspect it in the viewer](docs/usage.md#inspect-a-layout).
+- [Read task and subtask annotations](docs/contract/annotation.md).
+- [Review anomaly and cleaning rules](docs/contract/anomaly.md) or [pack videos for training](docs/usage.md#pack-videos-for-training).

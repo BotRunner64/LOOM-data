@@ -264,7 +264,7 @@ loom-data view "$layout"
   distinct episodes. An episode can trigger several reasons. The overall rate
   includes only layouts with a report.
 
-To compare [thresholds](contract/anomaly-contract.md) or switch rule versions,
+To compare [thresholds](contract/anomaly.md) or switch rule versions,
 choose a fresh JSONL path outside `meta/`, `data/` and `videos/`. The existing
 plan fixes the thresholds. Pass the matching report to the viewer or summary.
 
@@ -279,7 +279,7 @@ loom-data view "$layout" --anomalies "$report"
 
 Open the printed URL, normally `http://127.0.0.1:8765/`. Keep the trailing slash
 through port proxies. Change the listener with `--host` and `--port`.
-The viewer loads the report and optional [text annotations](contract/text-annotations.md)
+The viewer loads the report and optional [text annotations](contract/annotation.md)
 at startup. Restart it after changes.
 
 **Text** shows the episode instruction and highlights the current subtask.
@@ -306,7 +306,7 @@ between arms.
 ## Clean a layout in place
 
 **Stop readers and writers first.** Cleaning replaces the layout at its current
-path and renumbers episodes. It computes [its own decisions](contract/anomaly-contract.md#cleaning-order)
+path and renumbers episodes. It computes [its own decisions](contract/anomaly.md#cleaning-order)
 from state. Pass the same thresholds again if you used a custom check.
 
 ```bash
@@ -364,4 +364,4 @@ of the compressed video plus indexes. Read a layout only after its packed
 Pack after cleaning. A change in episode order, IDs or lengths invalidates the
 indexes. Replacing video while preserving these fields can escape the check.
 Choose a fresh packed root after such changes. See the
-[packet lookup example](contract/packed-contract.md#4-read-a-frame).
+[packet lookup example](contract/packed.md#4-read-a-frame).

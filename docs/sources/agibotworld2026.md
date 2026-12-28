@@ -6,7 +6,7 @@ with the [G2 model](../usage.md#robot-models) in `assets/robot_models/agibot_g2`
 [AgiBot Beta](agibotworld_beta.md) already includes that motion and uses a
 different tool rotation.
 
-[Convert this source](#convert-this-source) · [Export contract](../contract/export-contract.md)
+[Convert this source](#convert-this-source) · [Trajectory contract](../contract/data/trajectory.md)
 
 ## Recover the mount in a fixed frame
 
@@ -70,7 +70,7 @@ Use `clip(1 + value / 0.91, 0, 1)`. The endpoint is empirical. Verify it for
 other hardware before treating it as a physical opening.
 
 - The common clock starts at zero. Convert float32 seconds to rounded
-  nanoseconds. [Pass through](../contract/export-contract.md#row-aligned-input)
+  nanoseconds. [Pass through](../contract/data/trajectory.md#row-aligned-input)
   nominal 30 fps rows or resample using the recorded times.
 - `top_head`, `hand_left` and `hand_right` supply `top`, `left_wrist` and
   `right_wrist`. Require all three RGB streams with one display frame per
@@ -83,7 +83,7 @@ other hardware before treating it as a physical opening.
 The head view itself can move. In the same episode, sampled head extrinsics
 changed by up to about 0.47 m and 91° relative to frame zero. A fixed viewer
 angle can match a single instant. Continuous projection would need per-frame
-calibration beyond the [export contract](../contract/export-contract.md).
+calibration beyond the [trajectory contract](../contract/data/trajectory.md).
 
 ## Convert this source
 

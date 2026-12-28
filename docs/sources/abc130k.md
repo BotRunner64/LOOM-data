@@ -7,7 +7,7 @@ interpolating poses. Both arms use the model's fixed `base_link`.
 The release also provides a pose, but the choice of tool site is ambiguous.
 Two plausible sites on this robot are 13.47 cm apart.
 
-[Convert this source](#convert-this-source) · [Export contract](../contract/export-contract.md)
+[Convert this source](#convert-this-source) · [Trajectory contract](../contract/data/trajectory.md)
 
 ## YAM mount geometry
 
@@ -62,7 +62,7 @@ Nonfinite readings fail conversion.
 
 MCAP `log_time` must equal payload `seconds × 10⁹ + nanos` in Unix nanoseconds.
 Both files share this clock. Session metadata start and end times use
-**milliseconds**. Native rates vary, so the [30 fps grid](../contract/export-contract.md#resampled-input)
+**milliseconds**. Native rates vary, so the [30 fps grid](../contract/data/trajectory.md#resampled-input)
 uses acquisition times from all four state streams and the selected cameras.
 A subtask supersedes the full instruction from its timestamp until the next
 transition. Before the first subtask use the full instruction. The last

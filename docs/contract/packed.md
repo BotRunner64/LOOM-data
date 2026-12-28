@@ -1,7 +1,7 @@
 # Packed video contract
 
-A training sample may need one instant from three cameras. In the
-[export](export-contract.md) these images live in three different MP4 files.
+A training sample may need one instant from three cameras. In a
+[trajectory export](data/trajectory.md) these images live in three different MP4 files.
 Packing puts their compressed packets next to each other in one shard.
 A reader can fetch all three packets in a single range read. Decoding a
 non-keyframe also requires the preceding frame for that camera.

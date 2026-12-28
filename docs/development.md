@@ -23,7 +23,7 @@ transform. Keep the evidence for your choice alongside a regression test.
    an empty string means the models root, and a name selects its subdirectory.
    Use sorted camera tuples such as `('left_wrist', 'right_wrist', 'top')`.
    Layout naming uses a different order. Register new aspect ratios in the
-   [resolution table](contract/export-contract.md#5-rgb-video) and `contract.RESOLUTIONS`.
+   [resolution table](contract/data/trajectory.md#5-rgb-video) and `contract.RESOLUTIONS`.
 3. Put argparse keyword arguments in `OPTIONS` keyed by underscore names.
    `make_params(options)` resolves defaults and validates geometry. The result
    becomes part of the plan. Unset options arrive as `None`.
@@ -88,10 +88,13 @@ decisions. Failures can be retried in another round.
 
 Keep source interpretation in the adapter. A viewer or checker should be able
 to open the layout with `contract.Dataset` after the raw files are gone.
-For format changes, update the [export](contract/export-contract.md),
-[anomaly](contract/anomaly-contract.md) or [packed](contract/packed-contract.md)
-contract first. Review the corresponding version and resume checks before
-allowing old and new results to mix.
+Update the relevant contract first. Each format has one current definition.
+Keep readers, writers and resume checks aligned with it. Migrate or rebuild
+incompatible data before combining results.
+
+- [Trajectory](contract/data/trajectory.md) and [Video](contract/data/video.md) define the two recording types.
+- [Annotations](contract/annotation.md) describe instructions on the recording clock.
+- [Anomaly detection](contract/anomaly.md) and [packing](contract/packed.md) apply to trajectory exports.
 
 ## Recovery invariants
 
@@ -149,7 +152,7 @@ PY
 
 Expect one episode, `episode_000007`, four frames, three cameras, an empty
 report and one packed shard. The display duration rounds down to zero seconds.
-Set `layout` to the printed path to try the [Python reader](contract/export-contract.md#read-an-episode-in-python).
+Set `layout` to the printed path to try the [Python reader](contract/data/trajectory.md#read-an-episode-in-python).
 The temporary directory remains available for inspection.
 
 ## Run tests

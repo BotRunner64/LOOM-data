@@ -3,6 +3,9 @@ __pycache__/
 *.egg-info/
 .venv/
 data/
+!/docs/contract/data/
+/docs/contract/data/*
+!/docs/contract/data/*.md
 dataset
 assets/
 debug/

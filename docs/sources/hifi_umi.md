@@ -6,7 +6,7 @@ gripper opens. Does the recorded point move with it? The
 [converter](../../src/loom_data/sources/hifi_umi.py) treats it as a virtual
 point fixed to the housing and places the mount 12 cm behind it.
 
-[Convert this source](#convert-this-source) · [Export contract](../contract/export-contract.md)
+[Convert this source](#convert-this-source) · [Trajectory contract](../contract/data/trajectory.md)
 
 ## Why the offset stays fixed
 
@@ -74,7 +74,7 @@ shared across episodes and require finite `open_rad > closed_rad`.
 ## Align the views and text
 
 The float32 `timestamp` in seconds is common to state and video. Display
-frame `i` belongs to row `i`. Use [row alignment](../contract/export-contract.md#row-aligned-input)
+frame `i` belongs to row `i`. Use [row alignment](../contract/data/trajectory.md#row-aligned-input)
 for `info.json` rates within 1% of 30 fps and resample other rates. MP4 times
 locate segments. Independent hardware timestamps are unavailable.
 

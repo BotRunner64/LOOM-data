@@ -6,7 +6,7 @@ The installation geometry differs. Each MolmoAct2 pose uses **its own fixed
 arm base** (`arm_{side}_base_link`). Importing the ABC workstation spacing
 would introduce an unverified transform between the hands.
 
-[Convert this source](#convert-this-source) · [Export contract](../contract/export-contract.md)
+[Convert this source](#convert-this-source) · [Trajectory contract](../contract/data/trajectory.md)
 
 ## Decode the measured state
 
@@ -35,7 +35,7 @@ One row has one float32 `timestamp` in seconds and one displayed frame per
 camera. Five inspected samples followed `frame_index / 30`. The
 [example converter](https://github.com/allenai/molmoact2/blob/main/examples/yam/lerobot_convert.py)
 also lacks per-sensor acquisition timestamps. Hardware jitter cannot be
-recovered from the common clock. Use [row alignment](../contract/export-contract.md#row-aligned-input)
+recovered from the common clock. Use [row alignment](../contract/data/trajectory.md#row-aligned-input)
 at nominal 30 fps and resample other rates.
 
 - `top`, `left` and `right` become `top`, `left_wrist` and `right_wrist`.

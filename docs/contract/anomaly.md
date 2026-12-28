@@ -4,7 +4,7 @@ A hand appears to jump 3 cm for two frames and then returns. If the surrounding
 poses are stable, that jump can become a spurious training target. If the
 hand is already moving, a two-frame change alone tells us much less.
 
-`check` reports intervals in the [exported state](export-contract.md#4-state-and-coordinate-frames).
+`check` reports intervals in the [exported state](data/trajectory.md#4-state-and-coordinate-frames).
 `clean` makes its own pass over state and changes the layout in place.
 Neither evaluates image content or the meaning of an instruction.
 The defaults are starting points for review. An empty report cannot certify a recording.

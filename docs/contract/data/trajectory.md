@@ -1,9 +1,16 @@
-# Export contract
+# Trajectory contract
+
+A **trajectory** records what the cameras saw and how both grippers moved.
+Robot and handheld tracker recordings use the same contract. A recording
+with images alone belongs to the [Video contract](video.md).
+
+To read just the images from an existing trajectory, select its camera
+streams. The episode keeps its identity and needs no second export.
 
 ## 1. What a demonstration records
 
-Each episode is a sequence of **measured states, images and instructions**
-on a common 30 fps clock. Each hand has an absolute pose at the gripper
+Each episode has **one measured state and one image per camera at every
+tick** of a 30 fps clock. Each frame has a text instruction. Each hand has an absolute pose at the gripper
 mount and a normalized opening. These observations are enough to derive
 motion over any interval inside the episode.
 
@@ -29,7 +36,7 @@ See [coordinate frames](#4-state-and-coordinate-frames) for the derivation,
 and the [Python example](#read-an-episode-in-python) for a working reader.
 
 Each camera layout is a LeRobot v3.0 dataset. The same rules apply before
-and after [cleaning](anomaly-contract.md). The [source guides](../../README.md#choose-a-source)
+and after [cleaning](../anomaly.md). The [source guides](../../../README.md#choose-a-source)
 explain how each adapter interprets native observations.
 
 There is no `action` feature. Downstream code chooses how to derive targets from
@@ -37,9 +44,10 @@ measured state. The export omits joints, velocities, depth, touch, force and aud
 
 ## 2. Layout and files
 
-A layout groups episodes with exactly the same cameras and per-camera output
-sizes. Within one source, changing even one size creates another dataset.
-The layout directory exists even for a single layout.
+A layout groups episodes with exactly the same camera names and per-camera
+output sizes. Within one source, changing even one size creates another
+dataset. The layout directory exists even for a single layout. A shared
+layout alone tells us nothing about camera extrinsics or robot identity.
 
 ```text
 <source>/<layout>/
@@ -66,8 +74,12 @@ Use the templates in `meta/info.json` and the chunk and file indexes in
 [episode metadata](#7-episode-metadata). A Parquet file can contain many
 episodes. Each episode has a separate MP4 per camera.
 
-`info.json` declares `codebase_version = "v3.0"`, `fps = 30` and uniform
-features. `stats.json` supplies `min`, `max`, `mean`, `std` and `count`.
+`meta/info.json` declares `fps = 30`, the feature names and shapes, file
+templates and counts. `total_episodes` counts episode rows and `total_frames`
+is the sum of their lengths, counted once across all cameras. The writer
+sets `codebase_version = "v3.0"`.
+
+`stats.json` supplies `min`, `max`, `mean`, `std` and `count`.
 Image statistics use RGB values scaled to [0, 1] on a reduced image
 sampled once per second. Image counts cover all frames. Cleaning reuses image estimates. Quantiles are unavailable.
 
@@ -111,7 +123,7 @@ instants gives `no_common_interval`. Never extrapolate.
 At 15 fps a grid instant halfway between two images repeats the earlier image
 while position can fall halfway between samples. At higher rates some images
 are skipped. There is no blending. Source-specific validity checks still apply
-on both paths. See [sync.py](../../src/loom_data/sync.py).
+on both paths. See [sync.py](../../../src/loom_data/sync.py).
 
 ## 4. State and coordinate frames
 
@@ -183,7 +195,7 @@ is added. A disallowed set at commit gives `unsupported_layout`.
 
 Each MP4 contains exactly `length` H.264 frames at constant 30 fps, `yuv420p`,
 without audio. Frame zero is a keyframe and the maximum keyframe distance is
-two frames. This bounds the work to [decode a packed frame](packed-contract.md#4-read-a-frame).
+two frames. This bounds the work to [decode a packed frame](../packed.md#4-read-a-frame).
 
 Use decoded dimensions to select the output size. Resize proportionally,
 including upscaling, without cropping or padding.
@@ -204,7 +216,7 @@ Update this table and `contract.RESOLUTIONS` together.
 
 ## 6. Instructions
 
-The optional [text annotations](text-annotations.md) separate episode goals
+The optional [text annotations](../annotation.md) separate episode goals
 from timed subtasks and allow gaps. The LeRobot frame table keeps its original
 single instruction per frame.
 
@@ -216,10 +228,16 @@ before its start. A transition exactly at frame time applies to that frame.
 
 ## 7. Episode metadata
 
-Each row in `meta/episodes/` includes a unique string `episode_id` matching
-`[A-Za-z0-9_-]+`. Use it to trace a recording across cleaning. The integer
-`episode_index` is dense from zero within the current layout. Reports refer
-to this integer and must match the export version.
+Each row in `meta/episodes/` describes one episode. Its `episode_id` is a
+string matching `[A-Za-z0-9_-]+`, unique within this dataset. Use the pair
+`(dataset_id, episode_id)` to refer to it across datasets. The caller assigns
+a stable ID to each dataset in its collection. Existing exports need no
+extra column.
+
+The integer `episode_index` is dense from zero within the current layout.
+Cleaning can change that index and trim frames while preserving the ID.
+Regenerate index-based reports after reordering and remap frame ranges
+after trimming.
 
 `[dataset_from_index, dataset_to_index)` spans `length` global rows. Use
 `data/chunk_index` and `data/file_index` for the frame table. For each video
@@ -231,7 +249,7 @@ list summarizes texts. Only the frame table specifies when they apply.
 
 Given a layout path in the shell variable `layout`, this reads the first frame
 and computes the next translation in the left tool's current axes. It works on
-the [four-frame example](../development.md#run-a-small-conversion-offline).
+the [four-frame example](../../development.md#run-a-small-conversion-offline).
 
 ```bash
 python - "$layout" <<'PY'

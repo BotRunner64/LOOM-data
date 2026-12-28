@@ -5,7 +5,7 @@ contains two embodiments. The same `ee_pose` field locates the flange on
 R1 Lite and the gripper base on R1 Pro. Read **each task's `robot_type`**
 before interpreting a pose.
 
-[Convert this source](#convert-this-source) · [Export contract](../contract/export-contract.md)
+[Convert this source](#convert-this-source) · [Trajectory contract](../contract/data/trajectory.md)
 
 ## Transform the recorded pose
 
@@ -73,7 +73,7 @@ remain possible. In a five-task sample, 193 of 224 Lite episodes and all
   Accept scalar or singleton readings. Use `clip(stroke_mm / 100, 0, 1)`
   and reject nonfinite values.
 - The inspected AV1 videos use 15 fps. The float32 `timestamp` column in
-  seconds is the shared row clock. [Resample](../contract/export-contract.md#resampled-input)
+  seconds is the shared row clock. [Resample](../contract/data/trajectory.md#resampled-input)
   onto 30 fps within the recorded interval. Midpoints interpolate state and
   repeat the earlier image. Nominal rates within 1% of 30 pass rows through.
 - Select `head_rgb`, `left_wrist_rgb` and `right_wrist_rgb` as `top`,
