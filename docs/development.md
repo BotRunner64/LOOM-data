@@ -92,8 +92,8 @@ Update the relevant contract first. Each format has one current definition.
 Keep readers, writers and resume checks aligned with it. Migrate or rebuild
 incompatible data before combining results.
 
-- [Trajectory](contract/data/trajectory.md) and [Video](contract/data/video.md) define the two recording types.
-- [Annotations](contract/annotation.md) describe instructions on the recording clock.
+- [Trajectory](contract/data/trajectory.md) and [Video](contract/data/video.md) cover recordings. [Image](contract/data/image.md) covers standalone stills.
+- [Annotations](contract/annotation.md) attach text to recording intervals or whole images.
 - [Anomaly detection](contract/anomaly.md) and [packing](contract/packed.md) apply to trajectory exports.
 
 ## Recovery invariants

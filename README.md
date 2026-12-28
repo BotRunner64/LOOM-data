@@ -29,6 +29,7 @@ moment of the turn to the whole twist.
 
 [Trajectory contract](docs/contract/data/trajectory.md) ·
 [Video contract](docs/contract/data/video.md) ·
+[Image contract](docs/contract/data/image.md) ·
 [Convert a sample](docs/usage.md#convert-a-sample) ·
 [Try it offline](docs/development.md#run-a-small-conversion-offline)
 

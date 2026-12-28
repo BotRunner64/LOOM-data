@@ -1,12 +1,18 @@
 # Text annotations
 
-Each row in `annotations.parquet` associates text with a frame interval in
-one recording. Use the recording's own frame clock.
+Each row in `annotations.parquet` describes a frame interval in a recording
+or a [whole image](#image-files).
 
 | Dataset | ID column | Frame clock | Unlabeled dataset |
 |---|---|---|---|
 | [Trajectory](data/trajectory.md#2-layout-and-files) | `episode_id` | 30 fps | File optional |
 | [Video](data/video.md#frame-clock) | `video_id` | Recording's `fps` in `videos.parquet` | File optional |
+| [Image](data/image.md#image-index) | `image_id` | None | File optional |
+
+## Timed annotations
+
+Trajectory and Video use five columns. Measure intervals on the recording's
+own frame clock.
 
 For example, one trajectory has a task and two known subtasks.
 
@@ -57,3 +63,17 @@ a `generation_prompt` covering the whole clip.
 
 Keep a generation prompt separate from the task instruction. The generated
 clip may show a different action than the one requested.
+
+## Image files
+
+Image annotations use three nonempty UTF-8 strings. Each `image_id` must
+identify one image in `images.parquet`. Multiple rows can describe the same image.
+Omit `start` and `end` because a still image has no frame clock.
+
+| image_id | type | text |
+|---|---|---|
+| table_007 | caption | The blue mug is on the tray. |
+| table_007 | task | Place the blue mug on the tray. |
+
+Use `caption` for visible content, `task` for an instruction and
+`generation_prompt` for the text used to generate an image. Each is optional.
