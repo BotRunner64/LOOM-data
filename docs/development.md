@@ -55,12 +55,12 @@ poses at the native samples before interpolation. Instruction intervals use
 - For asynchronous streams call `sync.frame_grid` with timestamps from **all**
   selected cameras and state streams. For aligned rows use `sync.table_grid(times, fps)`.
   A result of `None` preserves aligned rows.
-- `contract.write_frames(destination, streams, instructions, origin, grid)`
-  writes `frames.parquet` and returns the frame count. Use the same grid for
+- `contract.write_frames(destination, streams, subtasks, origin, grid, task=goal)`
+  writes `frames.parquet` and `annotations.parquet` and returns the frame count. Use the same grid for
   `video.transcode_video`, `video.extract_video_segment` or `video.VideoWriter`.
 - Return `contract.episode_record(episode_id, length, videos)` with the per-camera
   results. The staged table and `<camera_id>.mp4` files are internal. Only the
-  final assembly produces LeRobot paths and indexes.
+  final assembly assigns layout indexes.
 
 ### Decide which errors are recoverable
 

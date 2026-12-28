@@ -34,10 +34,16 @@ def read_export(output):
     episodes = []
     for layout, dataset in datasets(output).items():
         for episode in dataset.episodes:
-            state, tasks = dataset.frames(episode)
+            state = dataset.frames(episode)
+            labels = dataset.annotations.get(episode['episode_id'])
+            goal = next((r['text'] for r in labels if r['type'] == 'task'), None)
+            steps = [r for r in labels if r['type'] == 'subtask']
+            tasks = [goal] * len(state)
+            for row in steps:
+                tasks[row['start']:row['end']] = [row['text']] * (row['end'] - row['start'])
             item = {'episode_id': episode['episode_id'], 'layout': layout, 'cameras': dataset.cameras,
                     'length': episode['length'], 'state': state, 'tasks': tasks,
-                    'instructions': contract.instruction_intervals(tasks),
+                    'annotations': labels,
                     'videos': {camera: dataset.video(episode, camera) for camera in dataset.cameras}}
             for name in contract.STATE_NAMES:
                 values = state[:, contract.STATE_SLICES[name]]
@@ -104,7 +110,8 @@ def make_dataset(root, episodes, cameras=('top',), size=(64, 48)):
             instructions = [{'start_ns': int(times[a]), 'end_ns': int(times[b] if b < length else times[-1] + 1),
                              'text': tasks[a]} for a, b in zip(starts, starts[1:] + [length])]
             directory = Path(staging) / episode_id
-            contract.write_frames(directory, streams, instructions, 0)
+            contract.write_frames(directory, streams, instructions if len(starts) > 1 else [], 0,
+                                  task=tasks[0] if len(starts) == 1 else values.get('goal'))
             videos = {camera: encode_frames(directory / f'{camera}.mp4', _gray_frames(length, size), times)
                       for camera in cameras}
             record = contract.episode_record(episode_id, length, videos)

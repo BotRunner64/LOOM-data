@@ -279,14 +279,12 @@ loom-data view "$layout" --anomalies "$report"
 
 Open the printed URL, normally `http://127.0.0.1:8765/`. Keep the trailing slash
 through port proxies. Change the listener with `--host` and `--port`.
-The viewer loads the report and optional [text annotations](contract/annotation.md)
+The viewer loads the report and [text annotations](contract/annotation.md)
 at startup. Restart it after changes.
 
 **Text** shows the episode instruction and highlights the current subtask.
 Click any interval, including a gap, to seek to its first frame. **State**
-switches back to curves and poses. The viewer opens `$layout/annotations.parquet`
-by default. Pass `--annotations FILE` for another revision. Without a file,
-Text shows the original frame instructions.
+switches back to curves and poses. All text comes from `$layout/annotations.parquet`.
 
 To browse a full export, run `loom-data view /path/to/layouts.json`. Each entry
 in the JSON array gives a `source`, absolute layout `path` and `episodes` count.
@@ -359,7 +357,8 @@ Pass a layout, source or run directory. By default the packer uses the local
 CPU allowance. Run the same command on several hosts to split the shards
 between them. Repeat it to resume. Allow space for another copy
 of the compressed video plus indexes. Read a layout only after its packed
-`info.json` appears. Keep the export for state and text.
+`info.json` appears. Keep the export for state and text. Editing
+`annotations.parquet` alone requires no repacking.
 
 Pack after cleaning. A change in episode order, IDs or lengths invalidates the
 indexes. Replacing video while preserving these fields can escape the check.

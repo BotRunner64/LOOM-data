@@ -208,20 +208,15 @@ def instructions(annotation, times):
         if type(start) is not int or type(stop) is not int or not 0 <= start < stop <= len(times):
             raise SourceDataError('invalid_instruction', 'Instruction frame interval is out of bounds')
         selected.append((start, stop, text.strip()))
-    output, cursor, previous_stop = [], 0, 0
+    output, previous_stop = [], 0
     for start, stop, text in sorted(selected):
         if start < previous_stop:
             raise SourceDataError('invalid_instruction', 'Overlapping action_config instruction intervals')
         begin_ns = int(times[start]) - origin
-        stop_ns = int(times[stop] if stop < len(times) else times[-1]) - origin
-        if begin_ns > cursor:
-            output.append({'start_ns': cursor, 'end_ns': begin_ns, 'text': task.strip()})
+        stop_ns = int(times[stop] if stop < len(times) else times[-1] + 1) - origin
         if stop_ns > begin_ns:
             output.append({'start_ns': begin_ns, 'end_ns': stop_ns, 'text': text})
-        cursor, previous_stop = stop_ns, stop
-    if previous_stop < len(times):
-        # Frames after the last segment keep the task, down to a lone final frame.
-        output.append({'start_ns': cursor, 'end_ns': max(end-origin, cursor+1), 'text': task.strip()})
+        previous_stop = stop
     return output
 
 
@@ -244,7 +239,8 @@ def convert_episode(source, destination, transforms=None,
     # rows through (30 fps) and resampling them by acquisition time.
     grid = table_grid(times)
     length = write_frames(destination, {name: (times, samples) for name, samples in values.items()},
-                          instructions(source['annotation'], times), times[0], grid)
+                          instructions(source['annotation'], times), times[0], grid,
+                          task=source['annotation']['task_name'])
     videos = {camera: transcode_video(path, destination / f'{camera}.mp4', times, grid)
               for camera, path in source['videos'].items()}
     return episode_record(destination.name, length, videos, source.get('repairs', []) + repairs)

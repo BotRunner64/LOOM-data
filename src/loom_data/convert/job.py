@@ -8,7 +8,7 @@ it stopped. State lives in a work directory beside the output:
     records/<id>.json  one committed or skipped episode
     errors/<id>.err    last failure of an unfinished episode
     dataset/           committed (staged) episodes, one directory each
-    publish/           LeRobot v3 datasets, one per camera layout, built by finalize
+    publish/           LOOM datasets, one per camera layout, built by finalize
     published.json     written just before publish/ is renamed to the output
     claims/, commits/  which worker holds a task, and which one committed an episode
 """
@@ -531,7 +531,7 @@ def finalize(output):
     store.write_summary()
     if not manifest:
         raise StateError('No episode was exported; nothing to publish')
-    # One LeRobot v3 dataset per camera layout, episodes in plan order.
+    # One LOOM dataset per camera layout, episodes in plan order.
     layouts = {}
     for record in manifest:
         layouts.setdefault(contract.layout_name(record['cameras'], record['sizes']), []).append(record)

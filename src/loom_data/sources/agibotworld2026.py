@@ -130,7 +130,6 @@ def verify_stationary_base(info, actions):
 def instructions(info, episode_index, task, times):
     if not task or not task.strip() or len(times) < 2 or times[-1] <= times[0]:
         raise ValueError('Missing task text or zero-duration episode')
-    end = times[-1] - times[0]
     segments = info.get('instruction_segments', {}).get(str(episode_index), [])
     # The "default" track is the step-level, nonoverlapping instruction lane.
     # Other tracks (per-arm and subtask) can overlap it.
@@ -138,25 +137,20 @@ def instructions(info, episode_index, task, times):
                        and str(s.get('instruction', '')).strip()),
                       key=lambda s: s['start_frame_index'])
     output = []
-    cursor = previous_stop = 0
+    previous_stop = 0
     for segment in selected:
         start = int(segment['start_frame_index'])
         stop = int(segment['end_frame_index'])
         if not 0 <= start < stop <= len(times):
             raise ValueError('Instruction frame interval is out of bounds')
         begin_ns = times[start] - times[0]
-        stop_ns = (times[stop] if stop < len(times) else times[-1]) - times[0]
-        if begin_ns < cursor:
+        stop_ns = (times[stop] if stop < len(times) else times[-1] + 1) - times[0]
+        if start < previous_stop:
             raise ValueError('Overlapping default instruction segments')
-        if begin_ns > cursor:
-            output.append({'start_ns': cursor, 'end_ns': begin_ns, 'text': task})
         if stop_ns > begin_ns:
             output.append({'start_ns': begin_ns, 'end_ns': stop_ns,
                            'text': segment['instruction'].strip()})
-        cursor, previous_stop = stop_ns, stop
-    if previous_stop < len(times):
-        # Frames after the last segment keep the task, down to a lone final frame.
-        output.append({'start_ns': cursor, 'end_ns': max(end, cursor + 1), 'text': task.strip()})
+        previous_stop = stop
     return output
 
 
@@ -285,7 +279,8 @@ def convert_archive(path, staged, fk, episode_limit=None, *, episode_ids=None,
                 grid = table_grid(times, fps if isinstance(fps, (int, float)) and not isinstance(fps, bool)
                                   and fps > 0 else None)
                 length = write_frames(destination, {name: (times, samples) for name, samples in values.items()},
-                                      instructions(info, index, metadata[index]['tasks'][0], times), times[0], grid)
+                                      instructions(info, index, metadata[index]['tasks'][0], times), times[0], grid,
+                                      task=metadata[index]['tasks'][0])
                 ready[index] = (times, grid, length)
             except Exception as exc:
                 fail(index, exc)

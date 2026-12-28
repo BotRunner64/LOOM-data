@@ -166,7 +166,7 @@ class ExportViewerTests(unittest.TestCase):
         self.addCleanup(index.close)
         self.assertEqual(index.total, 3)
         self.assertEqual(index.page({'offset': ['1'], 'limit': ['1']}), {
-            'episodes': ['second'], 'total': 3, 'offset': 1, 'limit': 1,
+            'episodes': ['second'], 'goals': ['task'], 'total': 3, 'offset': 1, 'limit': 1,
         })
         self.assertEqual([index.episode_id_at(i) for i in range(3)], ['first', 'second', 'third'])
         self.assertIsNone(index.episode_id_at(3))
@@ -204,7 +204,7 @@ class ExportViewerTests(unittest.TestCase):
     def test_episode_pages_respect_custom_limits(self):
         self.rebuild(still('Alpha_1', 'other', 'alpha_2', 'alpha_3'))
         page = json.loads(self.request('/api/episodes?offset=1&limit=1')[1])
-        self.assertEqual(page, {'episodes': ['other'], 'total': 4, 'offset': 1, 'limit': 1})
+        self.assertEqual(page, {'episodes': ['other'], 'goals': ['task'], 'total': 4, 'offset': 1, 'limit': 1})
         empty = json.loads(self.request('/api/episodes?offset=4&limit=1')[1])
         self.assertEqual(empty['episodes'], [])
         self.assertEqual(empty['total'], 4)
@@ -228,7 +228,12 @@ class ExportViewerTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn(b'exceeds episode length', body)
 
-    def test_annotations_supersede_frame_text_even_in_gaps(self):
+    def test_missing_annotation_table_is_not_silently_replaced(self):
+        (self.root / 'annotations.parquet').unlink()
+        with self.assertRaisesRegex(ValueError, 'missing annotations'):
+            EpisodeIndex(self.root)
+
+    def test_annotations_preserve_gaps(self):
         episodes = contract.Dataset(self.root).episodes
         path = self.root / 'annotations.parquet'
         step = dict(type='subtask', start=1, end=3, text='Move the cup.')
@@ -249,13 +254,12 @@ class ExportViewerTests(unittest.TestCase):
         self.assertEqual((episode['episode_id'], episode['episode_index'], episode['length']), ('sample', 0, 4))
         self.assertEqual(TIMES, [frame_ns(k) for k in range(4)])
         data = read_episode(index.dataset, episode)
-        self.assertEqual(set(data), {'episode_id', 'instructions', 'streams', 'cameras', 'end_ns'})
+        self.assertEqual(set(data), {'episode_id', 'annotations', 'streams', 'cameras', 'end_ns'})
         self.assertEqual(data['episode_id'], 'sample')
         self.assertEqual(data['end_ns'], TIMES[-1])
-        # Runs of the per-frame task; the last one ends at the last frame, where the page still shows it.
-        self.assertEqual(data['instructions'], [
-            {'start_ns': 0, 'end_ns': TIMES[2], 'text': 'pick'},
-            {'start_ns': TIMES[2], 'end_ns': TIMES[3], 'text': 'place'}])
+        self.assertEqual(data['annotations'], [
+            dict(type='subtask', start=0, end=2, text='pick'),
+            dict(type='subtask', start=2, end=4, text='place')])
         self.assertEqual(data['cameras'], {'top': {'times': TIMES, 'frames': 4}})
         self.assertEqual(list(data['streams']), list(contract.STATE_NAMES))
         for stream in data['streams'].values():
@@ -276,11 +280,11 @@ class ExportViewerTests(unittest.TestCase):
         short, long = (read_episode(dataset, episode) for episode in dataset.episodes)
         self.assertEqual((short['episode_id'], short['end_ns']), ('short', TIMES[1]))
         self.assertEqual(short['streams']['left_gripper'], {'times': TIMES[:2], 'values': [0., 1.]})
-        self.assertEqual(short['instructions'], [{'start_ns': 0, 'end_ns': TIMES[1], 'text': 'open'}])
+        self.assertEqual(short['annotations'], [dict(type='task', start=0, end=2, text='open')])
         self.assertEqual((long['episode_id'], long['end_ns']), ('long', TIMES[2]))
         self.assertEqual(long['streams']['left_gripper'], {'times': TIMES[:3], 'values': [1., .5, 0.]})
         self.assertEqual(long['cameras']['top'], {'times': TIMES[:3], 'frames': 3})
-        self.assertEqual([i['text'] for i in long['instructions']], ['close', 'hold'])
+        self.assertEqual([i['text'] for i in long['annotations']], ['close', 'hold'])
 
     def test_rejects_missing_camera_video_and_inconsistent_frame_rows(self):
         dataset = contract.Dataset(self.root)

@@ -79,10 +79,10 @@ remain possible. In a five-task sample, 193 of 224 Lite episodes and all
 - Select `head_rgb`, `left_wrist_rgb` and `right_wrist_rgb` as `top`,
   `left_wrist` and `right_wrist`. Require all three with display counts equal
   to the source row count. Omit `head_right_rgb`.
-- Use the fine `task_index` per row. For blank, null, `none` or `nan`
-  fall back to `coarse_task_index`. Keep bilingual text and `@` separators.
-  The last label at a repeated time wins. `episodes.jsonl.tasks[0]` may be a
-  quality label such as `qualified`. Quality labels are invalid instructions.
+- Use a single consistent coarse instruction as the episode goal. Keep fine
+  instructions as subtasks, leaving blank intervals uncovered. For bilingual
+  labels keep the English text, including quoted characters on signs.
+  The last label at a repeated time wins. Quality labels are invalid instructions.
 
 ## Convert this source
 

@@ -211,7 +211,7 @@ class CleanDatasetTests(unittest.TestCase):
         source = make_dataset(cls.template, {
             'busy': {'right_gripper': busy(120)},
             'static': {'right_gripper': np.zeros(151)},
-            'trim': {'right_gripper': steps(400, 150, 250), 'tasks': ['reach'] * 200 + ['place'] * 200},
+            'trim': {'right_gripper': steps(400, 150, 250), 'goal': 'Move', 'tasks': ['reach'] * 200 + ['place'] * 200},
             'pause': {'right_gripper': steps(600, 30, 400, 580)},
             'spike': {'left_eef': arm(spiky), 'right_gripper': busy(120)},
             'glitchy': {'left_eef': arm(spikes(120, 10, 20, 30, 40, 50, 60)), 'right_gripper': busy(120)},
@@ -219,7 +219,7 @@ class CleanDatasetTests(unittest.TestCase):
         # What the dataset held before it is cleaned in place.
         cls.cameras, cls.info = source.cameras, source.info
         cls.stats = json.loads((cls.template / 'meta/stats.json').read_text())
-        cls.frames = {e['episode_id']: source.frames(e) for e in source.episodes}
+        cls.frames = {e['episode_id']: (source.frames(e), source.annotations.get(e['episode_id'])) for e in source.episodes}
         cls.videos = {(e['episode_id'], camera): decoded(source.video(e, camera)[0])
                       for e in source.episodes if e['episode_id'] in ('trim', 'spike') for camera in source.cameras}
         cls.root = cls.copy('dataset')
@@ -256,7 +256,7 @@ class CleanDatasetTests(unittest.TestCase):
             directory = self.root / 'videos' / contract.video_key(camera) / 'chunk-000'
             self.assertEqual(sorted(p.name for p in directory.iterdir()),
                              ['file-000.mp4', 'file-001.mp4', 'file-002.mp4'])
-        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['data', 'meta', 'videos'])
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['annotations.parquet', 'data', 'meta', 'videos'])
         self.assertFalse(resumable.work_directory(self.root, '.clean-work').exists())
 
     def test_originals_of_every_dropped_or_changed_episode_form_a_dataset(self):
@@ -264,7 +264,8 @@ class CleanDatasetTests(unittest.TestCase):
                          ['static', 'trim', 'pause', 'spike', 'glitchy'])
         self.assertEqual(self.originals.info['robot_type'], self.info['robot_type'])
         for episode in self.originals.episodes:
-            state, tasks = self.originals.frames(episode)
+            state = self.originals.frames(episode)
+            tasks = self.originals.annotations.get(episode['episode_id'])
             np.testing.assert_array_equal(state, self.frames[episode['episode_id']][0])
             self.assertEqual(tasks, self.frames[episode['episode_id']][1])
             for camera in self.cameras:
@@ -303,11 +304,11 @@ class CleanDatasetTests(unittest.TestCase):
         self.assertIn(start, (119, 120))
         cleaned = self.episode(self.cleaned, 'trim')
         self.assertEqual(cleaned['length'], end - start)
-        state, tasks = self.frames['trim']
-        trimmed_state, trimmed_tasks = self.cleaned.frames(cleaned)
-        np.testing.assert_array_equal(trimmed_state, state[start:end])
-        self.assertEqual(trimmed_tasks, tasks[start:end])
-        self.assertEqual(cleaned['tasks'], ['reach', 'place'])
+        np.testing.assert_array_equal(self.cleaned.frames(cleaned), self.frames['trim'][0][start:end])
+        self.assertEqual(self.cleaned.annotations.get('trim'), [
+            dict(type='subtask', start=0, end=200-start, text='reach'),
+            dict(type='subtask', start=200-start, end=end-start, text='place'),
+            dict(type='task', start=0, end=end-start, text='Move')])
         for camera in self.cameras:
             path, first = self.cleaned.video(cleaned, camera)
             self.assertEqual(first, 0)
@@ -320,11 +321,11 @@ class CleanDatasetTests(unittest.TestCase):
 
     def test_spike_is_repaired_in_the_frame_table_and_keeps_its_video(self):
         state = self.frames['spike'][0]
-        repaired = self.cleaned.frames(self.episode(self.cleaned, 'spike'))[0]
+        repaired = self.cleaned.frames(self.episode(self.cleaned, 'spike'))
         np.testing.assert_allclose(state[60:62, 0], .2, atol=1e-6)
         np.testing.assert_allclose(repaired[:, LEFT], np.tile(IDENTITY_POSE, (120, 1)), atol=1e-7)
         np.testing.assert_array_equal(np.delete(repaired, np.r_[LEFT], axis=1), np.delete(state, np.r_[LEFT], axis=1))
-        np.testing.assert_array_equal(self.cleaned.frames(self.episode(self.cleaned, 'busy'))[0], self.frames['busy'][0])
+        np.testing.assert_array_equal(self.cleaned.frames(self.episode(self.cleaned, 'busy')), self.frames['busy'][0])
         for camera in self.cameras:
             kept = decoded(self.cleaned.video(self.episode(self.cleaned, 'spike'), camera)[0])
             self.assertTrue(all(np.array_equal(a, b) for a, b in zip(self.videos['spike', camera], kept, strict=True)))
@@ -380,9 +381,9 @@ class CleanDatasetTests(unittest.TestCase):
         moves = []
         with patch.object(script, 'move', side_effect=lambda *args: moves.append(args) or os.rename(*args)):
             script.clean(self.copy('count'))
-        # 16 videos, then three directory swaps and the removed directory.
-        self.assertEqual(len(moves), 16 + 7)
-        for crash_after in (0, 1, 9, 16, 17, 20, 22):
+        # 16 videos, then three directory swaps, the annotation swap and the removed directory.
+        self.assertEqual(len(moves), 16 + 9)
+        for crash_after in (0, 1, 9, 16, 17, 20, 22, 23, 24):
             root = self.copy('crash')
             done = []
 

@@ -198,7 +198,7 @@ class MolmoAct2Tests(unittest.TestCase):
             assert_conversion_fails(self, 'expected 4 frames, decoded 3', 'molmoact2', source, root / 'out')
 
     @unittest.skipUnless(MODEL.exists(), 'YAM asset package not installed')
-    def test_30_fps_subset_passes_rows_through_into_a_lerobot_dataset(self):
+    def test_30_fps_subset_passes_rows_through_into_a_loom_dataset(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             episode = make_source(root / 'raw')
@@ -206,7 +206,7 @@ class MolmoAct2Tests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in (root / 'out').iterdir()), [LAYOUT])
             dataset = datasets(root / 'out')[LAYOUT]
             self.assertEqual((dataset.info['codebase_version'], dataset.info['fps'], dataset.info['total_frames']),
-                             ('v3.0', 30, 4))
+                             ('loom-v1', 30, 4))
             self.assertNotIn('action', dataset.info['features'])
             table = pq.read_table(dataset.data_path(dataset.episodes[0]))
             self.assertEqual(table.schema.field('observation.state').type, pa.list_(pa.float32(), 26))

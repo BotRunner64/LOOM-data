@@ -582,7 +582,7 @@ class WorkerClaimTests(unittest.TestCase):
         self.assertEqual([thread is stalled for _, thread in calls], [True, False])
         (thread, files), = commits                               # one commit, by the stalled worker
         self.assertIs(thread, stalled)
-        self.assertEqual(len(files), 4)
+        self.assertEqual(len(files), 5)
         self.assertEqual(self.episode_files(), files)            # the rescuer changed nothing
         self.assertNotIn(owner, ' '.join(stalled.log))           # ... although it owned the claim
         self.assertIn(owner, ' '.join(rescuer.log))

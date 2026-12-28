@@ -39,17 +39,15 @@ def messages(path, topics):
 def instructions(task, annotations, origin, end):
     if not task.strip() or end <= origin:
         raise ValueError('Missing task instruction or zero-duration episode')
-    # Full task fills the prefix before the first subtask; subtask transitions
-    # supersede it. Clamp annotations to the sampled episode interval.
-    transitions = {origin: task}
+    transitions = {}
     for timestamp, text in sorted(annotations, key=lambda item: item[0]):
         if not text.strip():
             raise ValueError('Empty subtask instruction')
-        if timestamp < end:
+        if timestamp <= end:
             transitions[max(origin, timestamp)] = text
     points = sorted(transitions)
     return [{'start_ns': start-origin, 'end_ns': stop-origin, 'text': transitions[start]}
-            for start, stop in zip(points, points[1:] + [end])]
+            for start, stop in zip(points, points[1:] + [end + 1])]
 
 
 def convert_episode(source, destination, fk):
@@ -95,7 +93,7 @@ def convert_episode(source, destination, fk):
     if (source / 'annotation.mcap').exists():
         annotations = [(timestamp, decoded.data) for _, timestamp, decoded in
                        messages(source / 'annotation.mcap', ['/subtask-annotation'])]
-    length = write_frames(destination, state, instructions(tasks[0], annotations, origin, end), origin, grid)
+    length = write_frames(destination, state, instructions(tasks[0], annotations, origin, end), origin, grid, task=tasks[0])
     writers = {}
     with ExitStack() as stack:
         for topic, timestamp, decoded in messages(source / 'episode.mcap', list(CAMERAS)):

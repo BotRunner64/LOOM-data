@@ -5,7 +5,7 @@ or a [whole image](#image-files).
 
 | Dataset | ID column | Frame clock | Unlabeled dataset |
 |---|---|---|---|
-| [Trajectory](data/trajectory.md#2-layout-and-files) | `episode_id` | 30 fps | File optional |
+| [Trajectory](data/trajectory.md#2-layout-and-files) | `episode_id` | 30 fps | Keep an empty table |
 | [Video](data/video.md#frame-clock) | `video_id` | Recording's `fps` in `videos.parquet` | File optional |
 | [Image](data/image.md#image-index) | `image_id` | None | File optional |
 
@@ -46,8 +46,6 @@ order, including unlabeled episodes. This checks the inventory.
 
 Read with `loom_data.annotations.Annotations(path, dataset.episodes).get(episode_id)`.
 Write a complete table with `loom_data.annotations.write(path, dataset.episodes, rows)`.
-
-The original LeRobot frame instructions remain available independently.
 
 ## Video files
 

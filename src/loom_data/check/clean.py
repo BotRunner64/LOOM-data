@@ -185,7 +185,8 @@ def stage(dataset, work, removed, config, keep_frames, max_spikes):
     with resumable.progress('Cleaning', len(dataset.episodes), unit='episode') as bar:
         for episode in dataset.episodes:
             identifier = episode['episode_id']
-            state, tasks = dataset.frames(episode)
+            state = dataset.frames(episode)
+            labels = dataset.annotations.get(identifier)
             videos = {}
             for camera in dataset.cameras:
                 videos[camera], first = dataset.video(episode, camera)
@@ -205,7 +206,9 @@ def stage(dataset, work, removed, config, keep_frames, max_spikes):
                 trimmed = (start, end) != (0, len(state))
                 changed = trimmed or bool(result.repaired)
                 directory = work / 'staged/new' / identifier
-                contract.write_frame_table(directory, result.state[start:end], tasks[start:end])
+                clipped = [dict(row, start=max(start, row['start']) - start, end=min(end, row['end']) - start)
+                           for row in labels if row['start'] < end and row['end'] > start]
+                contract.write_frame_table(directory, result.state[start:end], clipped)
                 for camera, path in videos.items():
                     if trimmed:
                         copy_frames(path, directory / f'{camera}.mp4', start, end)
@@ -222,7 +225,7 @@ def stage(dataset, work, removed, config, keep_frames, max_spikes):
                                 'start_frame': start, 'end_frame': end})
             if changed:
                 directory = work / 'staged/removed' / identifier
-                contract.write_frame_table(directory, state, tasks)
+                contract.write_frame_table(directory, state, labels)
                 for camera, path in videos.items():
                     if sources.get(('new', identifier, camera)) == path:
                         # Only the state was repaired: the dataset keeps this video, the originals get a copy.
@@ -258,7 +261,7 @@ def stage(dataset, work, removed, config, keep_frames, max_spikes):
         stale.append(job.work_directory(root / 'anomalies.jsonl'))
     (work / 'old').mkdir()
     directories = []
-    for name in ('data', 'meta', 'videos'):
+    for name in ('data', 'meta', 'videos', contract.ANNOTATIONS):
         directories += [(root / name, work / 'old' / name), (work / 'new' / name, root / name)]
     directories.append((work / 'removed', removed))
     summary = {'episodes': len(dataset.episodes), 'changed': len(originals), 'removed': str(removed),

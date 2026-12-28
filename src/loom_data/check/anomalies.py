@@ -95,7 +95,7 @@ def episode_streams(state):
 
 def read_episode(dataset, episode):
     """The four state streams of one episode of a `contract.Dataset`."""
-    return episode_streams(dataset.frames(episode)[0])
+    return episode_streams(dataset.frames(episode))
 
 
 def moved(streams, frames, reference, config):

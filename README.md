@@ -45,6 +45,6 @@ supports the conversion.
 ## Work with the data
 
 - [Run a conversion](docs/usage.md) or [add a source](docs/development.md#add-a-source).
-- [Read a LeRobot episode](docs/contract/data/trajectory.md#read-an-episode-in-python) or [inspect it in the viewer](docs/usage.md#inspect-a-layout).
+- [Read a LOOM episode](docs/contract/data/trajectory.md#read-an-episode-in-python) or [inspect it in the viewer](docs/usage.md#inspect-a-layout).
 - [Read task and subtask annotations](docs/contract/annotation.md).
 - [Review anomaly and cleaning rules](docs/contract/anomaly.md) or [pack videos for training](docs/usage.md#pack-videos-for-training).

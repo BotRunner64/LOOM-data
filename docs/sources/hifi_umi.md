@@ -87,7 +87,7 @@ locate segments. Independent hardware timestamps are unavailable.
 
 Require all three selected views. Resolve each `task_index` through
 `tasks.parquet` (`task_index`, `task`). The last transition at a timestamp
-wins. The episode-level list alone cannot locate changes.
+wins. A single instruction is the goal. Multiple runs become timed subtasks.
 
 An invalid `valid.frame` or **any** false component of
 `observation.state_valid` fails the episode. Upstream can retain a previous

@@ -151,32 +151,33 @@ def instruction_segments(times, fine_indices, coarse_indices, tasks):
         text = value.strip()
         if text.lower() in QUALITY_LABELS:
             raise ValueError(f'Quality label used as instruction: {index}')
-        return '' if text.lower() in EMPTY_LABELS else text
+        if text.lower() in EMPTY_LABELS:
+            return ''
+        chinese, sep, english = text.partition('@')
+        if not sep:
+            return text
+        if any(c.isascii() and c.isalpha() for c in english):
+            return english.strip()
+        return {'本体俯视冰柜': 'Look down at the freezer.',
+                '本体俯视货架': 'Look down at the shelf.'}.get(chinese, '')
 
-    texts = []
-    for fine, coarse in zip(fine_indices, coarse_indices):
-        text = label(fine) or label(coarse)
-        if not text:
-            raise ValueError('Neither fine nor coarse task contains instruction text')
-        texts.append(text)
+    coarse = {label(i) for i in coarse_indices} - {''}
+    task = next(iter(coarse)) if len(coarse) == 1 else None
+    texts = [label(i) for i in fine_indices]
     # A label applies until the next row's time. Duplicate timestamps have no
     # positive-duration interval; retain the last label at that instant.
     output = []
-    for i in range(len(times) - 1):
-        start, end = times[i] - times[0], times[i+1] - times[0]
+    for i, stop in enumerate([*times[1:], times[-1] + 1]):
+        start, end = times[i] - times[0], stop - times[0]
         if end < start:
             raise ValueError('Decreasing instruction timestamps')
-        if end == start:
+        if end == start or not texts[i] or texts[i] == task:
             continue
         if output and output[-1]['text'] == texts[i] and output[-1]['end_ns'] == start:
             output[-1]['end_ns'] = end
         else:
             output.append({'start_ns': start, 'end_ns': end, 'text': texts[i]})
-    # The last row has no following row. Its label still holds on its own frame.
-    if not output or output[-1]['text'] != texts[-1]:
-        end = times[-1] - times[0]
-        output.append({'start_ns': end, 'end_ns': end + 1, 'text': texts[-1]})
-    return output
+    return task, output
 
 
 def read_jsonl(path, key):
@@ -254,12 +255,12 @@ def convert_episode(directory, index, metadata, tasks, kinematics, info, destina
                                info['features']['action.chassis.velocities']['shape'][0])
     if prepared is None:
         return None
-    times, values, instructions = prepared
+    times, values, (task, subtasks) = prepared
     # Rows are frame-aligned at the source rate (15 fps locally); resample unless it is 30 fps.
     fps = info.get('fps')
     grid = table_grid(times, fps if isinstance(fps, (int, float)) and not isinstance(fps, bool) and fps > 0 else None)
     length = write_frames(destination, {name: (times, samples) for name, samples in values.items()},
-                          instructions, times[0], grid)
+                          subtasks, times[0], grid, task=task)
     videos = {}
     for key, camera in sorted(cameras.items()):
         video = source_path(directory, info['video_path'], index, chunks_size, key)

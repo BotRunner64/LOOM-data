@@ -236,7 +236,7 @@
       </div>
     </div>
   </header>
-  <p class="task"><span id="current-label">Current instruction</span><strong id="instruction" aria-live="polite">Loading…</strong></p>
+  <p class="task"><span>Current subtask</span><strong id="instruction" aria-live="polite">Loading…</strong></p>
   <section id="anomaly-review" class="anomaly-review" aria-label="Anomaly review" hidden>
     <div class="anomaly-toolbar">
       <strong>Anomalies</strong>
@@ -575,8 +575,7 @@ function setup(episode, startNs = 0) {
   videos = {};
   nativePlayback = Boolean(document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"'));
   data = episode; currentNs = startNs; setPlaying(false);
-  if (!instructions.rows) showText(Boolean(episode.annotations));
-  $('current-label').textContent = episode.annotations ? 'Current subtask' : 'Current instruction';
+  if (!instructions.rows) showText(true);
   instructions.load(episode);
   curveView.setEpisode(episode);
   review.setEpisode(episode);

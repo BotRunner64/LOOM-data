@@ -62,7 +62,7 @@ class AgibotWorld2026MappingTests(unittest.TestCase):
         self.assertEqual(indices['state/robot/position'], [])
         self.assertEqual(cameras, {'observation.images.hand_left': 'left_wrist'})
 
-    def test_instruction_segments_use_sample_times_and_fill_gaps(self):
+    def test_instruction_segments_use_sample_times_and_preserve_gaps(self):
         info = {'instruction_segments': {'3': [
             {'track': 'default', 'instruction': 'Pick', 'start_frame_index': 1,
              'end_frame_index': 3},
@@ -72,15 +72,13 @@ class AgibotWorld2026MappingTests(unittest.TestCase):
         times = [0, 31, 68, 102]
         # The segment covers frames 1 and 2; frame 3, the last one, falls back to the task.
         self.assertEqual(instructions(info, 3, 'Whole task', times), [
-            {'start_ns': 0, 'end_ns': 31, 'text': 'Whole task'},
             {'start_ns': 31, 'end_ns': 102, 'text': 'Pick'},
-            {'start_ns': 102, 'end_ns': 103, 'text': 'Whole task'},
         ])
         info['instruction_segments']['3'][0]['end_frame_index'] = 4
         self.assertEqual(instructions(info, 3, 'Whole task', times)[-1],
-                         {'start_ns': 31, 'end_ns': 102, 'text': 'Pick'})
+                         {'start_ns': 31, 'end_ns': 103, 'text': 'Pick'})
         self.assertEqual(instructions(info, 4, 'Whole task', times),
-                         [{'start_ns': 0, 'end_ns': 102, 'text': 'Whole task'}])
+                         [])
 
     def test_missing_base_pose_requires_zero_base_commands(self):
         info = {'features': {'action': {'field_descriptions': {
@@ -347,7 +345,7 @@ class AgibotWorld2026ExportTests(unittest.TestCase):
         self.assertEqual(list(datasets(self.output)), [LAYOUT])
         dataset = datasets(self.output)[LAYOUT]
         self.assertEqual((dataset.info['codebase_version'], dataset.info['fps'], dataset.info['robot_type']),
-                         ('v3.0', 30, 'agibotworld2026'))
+                         ('loom-v1', 30, 'agibotworld2026'))
         episodes = read_export(self.output)
         self.assertEqual([e['episode_id'] for e in episodes],
                          ['task_7_3_1_episode_000000', 'task_7_3_1_episode_000001'])
@@ -363,8 +361,8 @@ class AgibotWorld2026ExportTests(unittest.TestCase):
         # Only the default track is used; the overlapping per-arm track is ignored.
         self.assertEqual(episodes[0]['tasks'], ['Task 0', 'Pick', 'Task 0'])
         self.assertEqual(episodes[1]['tasks'], ['Task 1'] * 3)
-        self.assertEqual(episodes[1]['instructions'], [{'start_ns': 0, 'end_ns': 66_666_667, 'text': 'Task 1'}])
-        self.assertEqual(sorted(dataset.tasks.values()), ['Pick', 'Task 0', 'Task 1'])
+        self.assertEqual(episodes[1]['annotations'], [dict(type='task', start=0, end=3, text='Task 1')])
+        self.assertEqual(sorted(dataset.annotations.table['text'].to_pylist()), ['Pick', 'Task 0', 'Task 1'])
 
     def test_another_declared_rate_is_resampled_with_repeated_video_frames(self):
         archive = write_archive(self.root / 'raw/task_7/3_1.tar.gz', fps=10, timestamps=(0., .1, .2),

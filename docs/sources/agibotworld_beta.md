@@ -84,9 +84,9 @@ Select `head_color`, `hand_left_color` and `hand_right_color` for `top`,
 views at 960×768. All three selected cameras must be present.
 
 Read `label_info.action_config` (also accepts `lable_info`). Apply nonblank
-`action_text` to `[start_frame, end_frame)` using HDF5 times. Fill gaps with
-`task_name`. An end of N reaches the last sample. An end of N−1 leaves the
-last row to the next segment or task fallback. Identical annotation objects
+`action_text` to `[start_frame, end_frame)` using HDF5 times. Store `task_name`
+as the episode goal. Leave subtask gaps uncovered. An end of N includes
+the last sample. Identical annotation objects
 are deduplicated. Conflicts reject only the affected episode.
 
 Missing state, RGB or annotations, unsupported `[N,12]` dexterous hands,

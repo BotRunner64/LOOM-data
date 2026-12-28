@@ -5,6 +5,7 @@ from pathlib import Path
 import pyarrow.parquet as pq
 
 from loom_data.annotations import Annotations, write
+from loom_data.contract import frame_annotations, frame_times
 
 
 class TextAnnotations(unittest.TestCase):
@@ -15,6 +16,15 @@ class TextAnnotations(unittest.TestCase):
         self.episodes = [dict(episode_id='b', length=6), dict(episode_id='a', length=5)]
         self.step = dict(episode_id='b', type='subtask', start=2, end=4, text='Fold the shirt.')
         self.task = dict(self.step, type='task', start=0, end=6, text='Fold and stack the shirts.')
+
+    def test_sampling_keeps_gaps_and_drops_intervals_between_samples(self):
+        times = frame_times(5)
+        self.assertEqual(frame_annotations(None, [], times), [])
+        steps = [dict(start_ns=1, end_ns=2, text='Not sampled'),
+                 dict(start_ns=int(times[2]), end_ns=int(times[3]), text='Turn')]
+        self.assertEqual(frame_annotations('Open', steps, times), [
+            dict(type='task', start=0, end=5, text='Open'),
+            dict(type='subtask', start=2, end=3, text='Turn')])
 
     def test_missing_and_partial_coverage(self):
         write(self.path, self.episodes, [])

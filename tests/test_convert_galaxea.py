@@ -90,18 +90,15 @@ class GalaxeaMappingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 openness([value], 1)
 
-    def test_instructions_use_native_times_and_coarse_fallback(self):
-        tasks = {0: 'null', 1: 'Pick', 2: 'Place', 3: 'Whole task'}
+    def test_instructions_keep_coarse_goal_and_sparse_steps(self):
+        tasks = {0: 'null', 1: '拿起@Pick', 2: 'Place', 3: 'Whole task'}
         self.assertEqual(instruction_segments([100, 130, 210, 280, 400],
-                                             [0, 1, 1, 2, 2], [3]*5, tasks), [
-            {'start_ns': 0, 'end_ns': 30, 'text': 'Whole task'},
+                                             [0, 1, 1, 2, 2], [3]*5, tasks), ('Whole task', [
             {'start_ns': 30, 'end_ns': 180, 'text': 'Pick'},
-            {'start_ns': 180, 'end_ns': 300, 'text': 'Place'},
-        ])
-        self.assertEqual(instruction_segments([100, 100, 170], [1, 2, 2], [3]*3, tasks), [
-            {'start_ns': 0, 'end_ns': 70, 'text': 'Place'}])
-        # A label that starts on the last row still covers that row's frame.
-        self.assertEqual(instruction_segments([100, 130, 210], [1, 1, 2], [3]*3, tasks), [
+            {'start_ns': 180, 'end_ns': 301, 'text': 'Place'}]))
+        self.assertEqual(instruction_segments([100, 100, 170], [1, 2, 2], [3]*3, tasks)[1], [
+            {'start_ns': 0, 'end_ns': 71, 'text': 'Place'}])
+        self.assertEqual(instruction_segments([100, 130, 210], [1, 1, 2], [3]*3, tasks)[1], [
             {'start_ns': 0, 'end_ns': 110, 'text': 'Pick'},
             {'start_ns': 110, 'end_ns': 111, 'text': 'Place'}])
         with self.assertRaisesRegex(ValueError, 'Quality'):
@@ -181,7 +178,7 @@ class GalaxeaPoseTests(unittest.TestCase):
 
 
 TASKS = {0: 'null', 1: '收纳@Put away.', 2: 'Pick', 3: 'Place'}
-WHOLE = TASKS[1]
+WHOLE = 'Put away.'
 SKIPPED = Galaxea.skip_reason
 LAYOUT = 'top+left_wrist+right_wrist_640x480'
 GRAY_OFFSETS = {'top': 0, 'left_wrist': 20, 'right_wrist': 40}  # tells the cameras apart
@@ -272,8 +269,8 @@ class GalaxeaExportTests(unittest.TestCase):
         self.assertEqual(list(datasets(output)), [LAYOUT])
         dataset = datasets(output)[LAYOUT]
         self.assertEqual((dataset.info['codebase_version'], dataset.info['fps'], dataset.info['robot_type']),
-                         ('v3.0', 30, 'galaxea'))
-        self.assertEqual({p.name for p in (output/LAYOUT).iterdir()}, {'meta', 'data', 'videos'})
+                         ('loom-v1', 30, 'galaxea'))
+        self.assertEqual({p.name for p in (output/LAYOUT).iterdir()}, {'meta', 'data', 'videos', 'annotations.parquet'})
         episodes = read_export(output)
         self.assertEqual([e['episode_id'] for e in episodes], ['r1lite_episode_000000', 'r1pro_episode_000000'])
         for kind, episode in zip(('r1lite', 'r1pro'), episodes):
@@ -283,7 +280,7 @@ class GalaxeaExportTests(unittest.TestCase):
             for side in ('left', 'right'):
                 np.testing.assert_allclose(episode[f'{side}_eef'], poses, atol=1e-6, rtol=0)
                 np.testing.assert_allclose(episode[f'{side}_gripper'], [0., .5, 1.], atol=1e-7, rtol=0)
-            self.assertEqual(episode['instructions'], [{'start_ns': 0, 'end_ns': 66_666_667, 'text': WHOLE}])
+            self.assertEqual(episode['annotations'], [dict(type='task', start=0, end=3, text=WHOLE)])
             self.assert_video(episode, self.grays[kind], (640, 480))
         # The two embodiments mount their tools differently, so the same native pose exports differently.
         self.assertGreater(np.abs(episodes[0]['left_eef'] - episodes[1]['left_eef']).max(), .01)
@@ -326,13 +323,11 @@ class GalaxeaExportTests(unittest.TestCase):
         self.assertEqual(convert(self.source, output), 2)
         lite, pro = read_export(output)
         self.assertEqual(lite['tasks'], [WHOLE, WHOLE, 'Pick', 'Pick', 'Place', 'Place'])
-        self.assertEqual(lite['instructions'], [
-            {'start_ns': 0, 'end_ns': 66_666_667, 'text': WHOLE},
-            {'start_ns': 66_666_667, 'end_ns': 133_333_333, 'text': 'Pick'},
-            {'start_ns': 133_333_333, 'end_ns': 166_666_667, 'text': 'Place'}])
+        self.assertEqual(lite['annotations'], [
+            dict(type='subtask', start=2, end=4, text='Pick'),
+            dict(type='subtask', start=4, end=6, text='Place'),
+            dict(type='task', start=0, end=6, text=WHOLE)])
         self.assertEqual(pro['tasks'], [WHOLE, WHOLE, 'Place'])
-        tasks = datasets(output)[LAYOUT].tasks
-        self.assertEqual(sorted(tasks.values()), sorted([WHOLE, 'Pick', 'Place']))
 
     def test_a_gap_in_the_source_rows_is_skipped_with_a_reason(self):
         # 15 fps rows with a hole wider than the state limit: frames inside it have no state to interpolate.

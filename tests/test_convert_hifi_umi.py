@@ -315,7 +315,7 @@ class HifiUmiTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 script.openness([angle], 0, 1)
 
-    def test_30_fps_subset_passes_rows_through_into_a_lerobot_dataset(self):
+    def test_30_fps_subset_passes_rows_through_into_a_loom_dataset(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             make_source(root / 'raw')
@@ -324,7 +324,7 @@ class HifiUmiTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in output.iterdir()), [LAYOUT])
             dataset = datasets(output)[LAYOUT]
             self.assertEqual((dataset.info['codebase_version'], dataset.info['fps'], dataset.info['total_frames']),
-                             ('v3.0', 30, 4))
+                             ('loom-v1', 30, 4))
             self.assertNotIn('action', dataset.info['features'])
             table = pq.read_table(dataset.data_path(dataset.episodes[0]))
             self.assertEqual(table.schema.field('observation.state').type, pa.list_(pa.float32(), 26))

@@ -1,14 +1,15 @@
 """The export contract in code: names, schemas, writers, readers and validation.
 
-This is the only module that knows the on-disk format defined in
-docs/contract/export-contract.md: a LeRobot v3.0 dataset per camera layout.
+The on-disk format is defined in
+docs/contract/export-contract.md: a LOOM v1 dataset per camera layout.
 
-Converters stage one directory per episode (`frames.parquet` plus one MP4 per
+Converters stage one directory per episode (`frames.parquet` and sparse annotations plus one MP4 per
 camera, already synchronized at 30 fps); `build_dataset` assembles staged
 episodes into the published dataset. The checker and the viewer read it back
 through `Dataset`.
 """
 from fractions import Fraction
+from functools import cached_property
 import json
 import math
 import os
@@ -20,11 +21,11 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from loom_data import sync
+from loom_data import annotations, sync
 from loom_data.sync import FPS, frame_ns
 
 # Recorded in resume plans to prevent mixing incompatible exports.
-VERSION = 5
+VERSION = 6
 VIDEO_GOP = 2
 
 SIDES = ('left', 'right')
@@ -51,12 +52,12 @@ RESOLUTIONS = {(4, 3): (640, 480), (16, 9): (640, 360), (8, 5): (640, 400), (16,
                (5, 4): (640, 512), (40, 33): (640, 528), (53, 30): (848, 480)}
 
 FRAMES = 'frames.parquet'
-FRAME_SCHEMA = pa.schema([pa.field(STATE_KEY, STATE, nullable=False),
-                          pa.field('task', pa.string(), nullable=False)])
+ANNOTATIONS = 'annotations.parquet'
+FRAME_SCHEMA = pa.schema([pa.field(STATE_KEY, STATE, nullable=False)])
 DATA_SCHEMA = pa.schema([pa.field(STATE_KEY, STATE, nullable=False),
                          pa.field('timestamp', pa.float32(), nullable=False),
                          *(pa.field(name, pa.int64(), nullable=False)
-                           for name in ('frame_index', 'episode_index', 'index', 'task_index'))])
+                           for name in ('frame_index', 'episode_index', 'index'))])
 DATA_PATH = 'data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet'
 VIDEO_PATH = 'videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4'
 EPISODES_PATH = 'meta/episodes/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet'
@@ -139,7 +140,7 @@ def layout_name(cameras, sizes):
 
 def validate_instructions(instructions):
     """Source instruction intervals on the episode clock: ordered, disjoint, nonempty text."""
-    if not isinstance(instructions, list) or not instructions:
+    if not isinstance(instructions, list):
         raise ValueError('Missing instructions')
     previous = 0
     for instruction in instructions:
@@ -153,12 +154,17 @@ def validate_instructions(instructions):
         previous = end
 
 
-def frame_tasks(instructions, times):
-    """Instruction text in force at each frame time (ns on the episode clock)."""
-    validate_instructions(instructions)
-    starts = np.array([i['start_ns'] for i in instructions], dtype=np.int64)
-    index = np.clip(np.searchsorted(starts, times, side='right') - 1, 0, len(instructions) - 1)
-    return [instructions[i]['text'] for i in index]
+def frame_annotations(task, subtasks, times):
+    """Project source intervals onto retained frame timestamps without filling gaps."""
+    validate_instructions(subtasks)
+    rows = []
+    if task:
+        rows.append(dict(type='task', start=0, end=len(times), text=task.strip()))
+    for step in subtasks:
+        start, end = np.searchsorted(times, [step['start_ns'], step['end_ns']])
+        if start < end:
+            rows.append(dict(type='subtask', start=int(start), end=int(end), text=step['text'].strip()))
+    return rows
 
 
 def stream_values(name, times, values):
@@ -174,13 +180,13 @@ def stream_values(name, times, values):
     return data
 
 
-def write_frames(destination, streams, instructions, origin, grid=None):
+def write_frames(destination, streams, subtasks, origin, grid=None, *, task=None):
     """Synchronize the four state streams and the instructions; write frames.parquet.
 
     `streams` maps each STATE_NAMES entry to (timestamps ns, values). `grid`
     holds the frame times from `sync.frame_grid`; None passes the rows of a
     source that already is a 30 fps frame table through unchanged, and then
-    every stream must carry the same timestamps. `instructions` are intervals
+    every stream must carry the same timestamps. Subtasks are intervals
     relative to `origin`. Returns the frame count.
     """
     if set(streams) != set(STATE_NAMES):
@@ -206,20 +212,20 @@ def write_frames(destination, streams, instructions, origin, grid=None):
     state = np.empty((len(frame_times), STATE_DIM), dtype=np.float32)
     for name, data in columns.items():
         state[:, STATE_SLICES[name]] = data.reshape(len(frame_times), -1)
-    write_frame_table(destination, state, frame_tasks(instructions, frame_times - int(origin)))
+    write_frame_table(destination, state, frame_annotations(task, subtasks, frame_times - int(origin)))
     return len(frame_times)
 
 
-def write_frame_table(destination, state, tasks):
-    """Write frames.parquet of a staged episode: N x 26 state and the instruction text of each frame."""
+def write_frame_table(destination, state, labels):
+    """Stage state and sparse text on the same episode clock."""
     state = np.asarray(state, dtype=np.float32)
     check_state(state)
-    if len(tasks) != len(state):
-        raise ValueError('Expected one instruction per frame')
     destination.mkdir(parents=True, exist_ok=True)
-    pq.write_table(pa.Table.from_arrays(
-        [pa.FixedSizeListArray.from_arrays(pa.array(state.reshape(-1), type=pa.float32()), STATE_DIM),
-         pa.array(tasks, type=pa.string())], schema=FRAME_SCHEMA), destination / FRAMES)
+    values = pa.FixedSizeListArray.from_arrays(pa.array(state.reshape(-1), type=pa.float32()), STATE_DIM)
+    pq.write_table(pa.Table.from_arrays([values], schema=FRAME_SCHEMA), destination / FRAMES)
+    eid = destination.name
+    annotations.write(destination / ANNOTATIONS, [dict(episode_id=eid, length=len(state))],
+                      [dict(row, episode_id=eid) for row in labels])
 
 
 def episode_record(episode_id, length, videos, repairs=None):
@@ -258,7 +264,7 @@ def validate_record(record, episode_id):
 
 def file_sizes(directory, record):
     """Exact file set of one staged episode with sizes; cheap enough for resume checks."""
-    expected = {FRAMES, *(f'{camera}.mp4' for camera in record['cameras'])}
+    expected = {FRAMES, ANNOTATIONS, *(f'{camera}.mp4' for camera in record['cameras'])}
     if not stat.S_ISDIR(directory.lstat().st_mode):
         raise ValueError(f'{directory}: invalid episode directory')
     files = {}
@@ -287,8 +293,7 @@ def validate_episode(directory, record):
         check_state(table[STATE_KEY].to_pylist())
     except ValueError as exc:
         raise ValueError(f'{directory}: {exc}') from exc
-    if any(not text.strip() for text in table['task'].unique().to_pylist()):
-        raise ValueError(f'{directory}: empty instruction')
+    annotations.Annotations(directory / ANNOTATIONS, [record])
     for camera in record['cameras']:
         path = directory / f'{camera}.mp4'
         # Converters decode every input frame and flush the encoder; verify the
@@ -351,25 +356,9 @@ def features(cameras, sizes):
                      'video.pix_fmt': 'yuv420p', 'video.is_depth_map': False, 'video.fps': FPS,
                      'video.channels': 3, 'has_audio': False}}
     result['timestamp'] = {'dtype': 'float32', 'shape': [1], 'names': None}
-    for name in ('frame_index', 'episode_index', 'index', 'task_index'):
+    for name in ('frame_index', 'episode_index', 'index'):
         result[name] = {'dtype': 'int64', 'shape': [1], 'names': None}
     return result
-
-
-def write_tasks(path, tasks):
-    """meta/tasks.parquet as pandas writes it: the task text is the index."""
-    pandas = {'index_columns': ['task'],
-              'column_indexes': [{'name': None, 'field_name': None, 'pandas_type': 'unicode',
-                                  'numpy_type': 'object', 'metadata': {'encoding': 'UTF-8'}}],
-              'columns': [{'name': 'task_index', 'field_name': 'task_index', 'pandas_type': 'int64',
-                           'numpy_type': 'int64', 'metadata': None},
-                          {'name': 'task', 'field_name': 'task', 'pandas_type': 'unicode',
-                           'numpy_type': 'object', 'metadata': None}],
-              'creator': {'library': 'pyarrow', 'version': pa.__version__}, 'pandas_version': '2.0.0'}
-    schema = pa.schema([pa.field('task_index', pa.int64()), pa.field('task', pa.string())],
-                       metadata={'pandas': json.dumps(pandas)})
-    pq.write_table(pa.Table.from_arrays([pa.array(list(tasks.values()), type=pa.int64()),
-                                         pa.array(list(tasks), type=pa.string())], schema=schema), path)
 
 
 def link_video(directory, camera, target):
@@ -377,7 +366,7 @@ def link_video(directory, camera, target):
 
 
 def build_dataset(root, robot_type, episodes, progress=None, image_stats=None, place=link_video):
-    """Assemble staged episodes sharing one layout into a LeRobot v3.0 dataset at `root`.
+    """Assemble staged episodes sharing one layout into a LOOM v1 dataset at `root`.
 
     `episodes` is the ordered list of (record, staged directory). Frame tables
     are merged into shared data files. Each episode keeps its own video file,
@@ -392,17 +381,17 @@ def build_dataset(root, robot_type, episodes, progress=None, image_stats=None, p
     if any(r['cameras'] != cameras or r['sizes'] != sizes for r, _ in episodes):
         raise ValueError('Episodes of one dataset must share their camera layout')
     root.mkdir(parents=True)
-    tasks, rows, index, writer, file_index, file_rows = {}, [], 0, None, -1, 0
+    labels, rows, index, writer, file_index, file_rows = [], [], 0, None, -1, 0
     moments = {name: Moments() for name in (STATE_KEY, 'timestamp', 'frame_index', 'episode_index',
-                                             'index', 'task_index', *map(video_key, cameras))}
+                                             'index', *map(video_key, cameras))}
     try:
         for episode_index, (record, directory) in enumerate(episodes):
             table = pq.read_table(directory / FRAMES)
             length = table.num_rows
             if length != record['length']:
                 raise ValueError(f'{directory}: frame table length differs from record')
-            texts = table['task'].to_pylist()
-            task_index = [tasks.setdefault(text, len(tasks)) for text in texts]
+            text = annotations.Annotations(directory / ANNOTATIONS, [record])
+            labels.extend(text.table.to_pylist())
             if writer is None or (file_rows and file_rows + length > DATA_FILE_ROWS):
                 if writer is not None:
                     writer.close()
@@ -414,7 +403,7 @@ def build_dataset(root, robot_type, episodes, progress=None, image_stats=None, p
             frames = np.arange(length, dtype=np.int64)
             columns = {'timestamp': (frames / FPS).astype(np.float32), 'frame_index': frames,
                        'episode_index': np.full(length, episode_index, dtype=np.int64),
-                       'index': index + frames, 'task_index': np.array(task_index, dtype=np.int64)}
+                       'index': index + frames}
             # One row group per episode, so readers can fetch an episode without the rest of the file.
             writer.write_table(pa.Table.from_arrays(
                 [table[STATE_KEY].combine_chunks(), *(pa.array(columns[f.name], type=f.type)
@@ -423,7 +412,7 @@ def build_dataset(root, robot_type, episodes, progress=None, image_stats=None, p
             for name, values in columns.items():
                 moments[name].add_values(values)
             row = {'episode_index': episode_index, 'episode_id': record['episode_id'],
-                   'tasks': list(dict.fromkeys(texts)), 'length': length,
+                   'length': length,
                    'dataset_from_index': index, 'dataset_to_index': index + length,
                    'data/chunk_index': file_index // CHUNK_SIZE, 'data/file_index': file_index % CHUNK_SIZE,
                    'meta/episodes/chunk_index': episode_index // EPISODE_FILE_ROWS // CHUNK_SIZE,
@@ -451,18 +440,18 @@ def build_dataset(root, robot_type, episodes, progress=None, image_stats=None, p
         path = root / EPISODES_PATH.format(chunk_index=number // CHUNK_SIZE, file_index=number % CHUNK_SIZE)
         path.parent.mkdir(parents=True, exist_ok=True)
         pq.write_table(pa.Table.from_pylist(rows[start:start + EPISODE_FILE_ROWS]), path)
-    write_tasks(root / 'meta/tasks.parquet', tasks)
+    annotations.write(root / ANNOTATIONS, rows, labels)
     stats = {name: value.result((3, 1, 1) if name.startswith('observation.images.') else None)
              for name, value in moments.items() if value.count}
     for camera in cameras:
         key = video_key(camera)
         if image_stats is not None:
             stats[key] = {name: image_stats[key][name] for name in ('min', 'max', 'mean', 'std')}
-        # Image statistics are sampled per pixel; LeRobot counts images. Quantiles are not computed.
+        # Image statistics sample pixels. The count is the number of frames.
         stats[key]['count'] = [index]
     (root / 'meta/stats.json').write_text(json.dumps(stats, indent=2) + '\n', encoding='utf-8')
-    info = {'codebase_version': 'v3.0', 'robot_type': robot_type, 'total_episodes': len(rows),
-            'total_frames': index, 'total_tasks': len(tasks), 'chunks_size': CHUNK_SIZE,
+    info = {'codebase_version': 'loom-v1', 'robot_type': robot_type, 'total_episodes': len(rows),
+            'total_frames': index, 'chunks_size': CHUNK_SIZE,
             'data_files_size_in_mb': 100, 'video_files_size_in_mb': 200, 'fps': FPS,
             'splits': {'train': f'0:{len(rows)}'}, 'data_path': DATA_PATH, 'video_path': VIDEO_PATH,
             'features': features(cameras, sizes)}
@@ -507,14 +496,14 @@ class Dataset:
         if not isinstance(self.info, dict) or not isinstance(self.info.get('features'), dict):
             raise ValueError(f'{root}: not an exported dataset: meta/info.json is not a dataset description')
         feature = self.info['features'].get(STATE_KEY, {})
-        if (self.info.get('codebase_version') != 'v3.0' or self.info.get('fps') != FPS
+        if (self.info.get('codebase_version') != 'loom-v1' or self.info.get('fps') != FPS
                 or feature.get('shape') != [STATE_DIM] or feature.get('names') != list(STATE_COMPONENTS)):
-            raise ValueError(f'{root}: not a contract dataset (LeRobot v3.0, {FPS} fps, {STATE_DIM}-d state)')
+            raise ValueError(f'{root}: not a contract dataset (LOOM v1, {FPS} fps, {STATE_DIM}-d state)')
         self.cameras = [camera for camera in CAMERA_IDS if video_key(camera) in self.info['features']]
         if not self.cameras:
             raise ValueError(f'{root}: no contract cameras')
-        table = pq.read_table(root / 'meta/tasks.parquet', columns=['task_index', 'task'])
-        self.tasks = dict(zip(table['task_index'].to_pylist(), table['task'].to_pylist()))
+        if not (root / ANNOTATIONS).is_file():
+            raise ValueError(f'{root}: missing {ANNOTATIONS}. Use an empty table for unlabeled data.')
         self.metadata_files = sorted((root / 'meta/episodes').rglob('*.parquet'))
         episodes = []
         for path in self.metadata_files:
@@ -526,6 +515,10 @@ class Dataset:
                 or any(not isinstance(i, str) or not EPISODE_ID.fullmatch(i) for i in identifiers)):
             raise ValueError(f'{root}: invalid, duplicate or missing episode metadata')
         self.episodes = episodes
+
+    @cached_property
+    def annotations(self):
+        return annotations.Annotations(self.root / ANNOTATIONS, self.episodes)
 
     def data_path(self, episode):
         return self.root / self.info['data_path'].format(
@@ -540,23 +533,14 @@ class Dataset:
         return path, round(episode[f'videos/{key}/from_timestamp'] * FPS)
 
     def frames(self, episode):
-        """(N x 26 float64 state, per-frame instruction text) of one episode."""
-        table = pq.read_table(self.data_path(episode), columns=[STATE_KEY, 'frame_index', 'task_index'],
+        """N x 26 float64 state of one episode."""
+        table = pq.read_table(self.data_path(episode), columns=[STATE_KEY, 'frame_index'],
                               filters=[('episode_index', '=', episode['episode_index'])])
         if table.num_rows != episode['length'] or table['frame_index'].to_pylist() != list(range(table.num_rows)):
             raise ValueError(f"{episode['episode_id']}: frame rows differ from episode metadata")
-        state = check_state(table[STATE_KEY].to_pylist())
-        return state, [self.tasks[i] for i in table['task_index'].to_pylist()]
+        return check_state(table[STATE_KEY].to_pylist())
 
 
 def frame_times(count):
     """Frame times of an episode in ns: frame k is at k / 30 s."""
     return np.array([frame_ns(k) for k in range(count)], dtype=np.int64)
-
-
-def instruction_intervals(texts):
-    """Per-frame instruction text -> [{start_ns, end_ns, text}] runs; the last run ends at the last frame."""
-    times = frame_times(len(texts))
-    starts = [0] + [k for k in range(1, len(texts)) if texts[k] != texts[k - 1]]
-    return [{'start_ns': int(times[start]), 'end_ns': int(times[end if end < len(texts) else -1]),
-             'text': texts[start]} for start, end in zip(starts, starts[1:] + [len(texts)])]

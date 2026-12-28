@@ -133,7 +133,7 @@ class ExportTests(unittest.TestCase):
                 records.append(('/top-right-camera', T0, SimpleNamespace(data=b'unused', format=codec)))
                 with reading({'episode.mcap': records}):
                     record = script.convert_episode(root / 'episode_1', root / 'episode_1_out', fk)
-                self.assertEqual(sorted(p.name for p in (root / 'episode_1_out').iterdir()), ['frames.parquet', 'top.mp4'])
+                self.assertEqual(sorted(p.name for p in (root / 'episode_1_out').iterdir()), ['annotations.parquet', 'frames.parquet', 'top.mp4'])
                 self.assertEqual((record['episode_id'], record['cameras'], record['length'], record['sizes']),
                                  ('episode_1', ['top'], 3, {'top': [640, 480]}))
                 contract.validate_episode(root / 'episode_1_out', {**record, 'episode_id': 'episode_1_out'})
@@ -147,7 +147,7 @@ class ExportTests(unittest.TestCase):
                 # Out-of-range openness is clipped at the source samples, then interpolated.
                 np.testing.assert_allclose(state[:, 12], [5/80, (115/3)/80, (215/3)/80], atol=1e-6)
                 np.testing.assert_allclose(state[:, 25], [0, (100/3)/40, 1 - .5*(80/3)/45], atol=1e-6)
-                self.assertEqual(pq.read_table(root / 'episode_1_out/frames.parquet')['task'].to_pylist(), ['pick'] * 3)
+                self.assertEqual(pq.read_table(root / 'episode_1_out/annotations.parquet')['text'].to_pylist(), ['pick'])
                 with av.open(str(root / 'episode_1_out/top.mp4')) as video:
                     stream = video.streams.video[0]
                     self.assertEqual(stream.codec_context.name, 'h264')
@@ -182,7 +182,9 @@ class ExportTests(unittest.TestCase):
             np.testing.assert_allclose(state[:, 12], [.2, (10 + 100/3)/50, 1 - .5*(80/3)/50], atol=1e-6)
             np.testing.assert_allclose(state[:, 25], [30/80, (190/3)/80, 1 - .5*(50/3)/60], atol=1e-6)
             # The subtask starts at 40 ms on the same clock: the first frame still shows the task.
-            self.assertEqual(pq.read_table(root / 'out/frames.parquet')['task'].to_pylist(), ['pick', 'lift', 'lift'])
+            self.assertEqual(pq.read_table(root / 'out/annotations.parquet').to_pylist(), [
+                dict(episode_id='out', type='subtask', start=1, end=3, text='lift'),
+                dict(episode_id='out', type='task', start=0, end=3, text='pick')])
             # Camera frames at 5, 25, ..., 105 ms; the nearest to each frame time are 5, 45 and 85 ms.
             np.testing.assert_allclose(video_means(root / 'out/top.mp4'), [0, 80, 160], atol=3)
 
@@ -310,7 +312,7 @@ class ExportTests(unittest.TestCase):
                 np.testing.assert_allclose(exported[f'{side}_eef'][:, 0], np.arange(8), atol=1e-6)
                 np.testing.assert_allclose(exported[f'{side}_gripper'], np.arange(8) / 10, atol=1e-6)
 
-    def test_published_dataset_is_a_30_fps_lerobot_v3_layout(self):
+    def test_published_dataset_is_a_30_fps_loom_layout(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.export(root, {'episode_a': on_grid(3), 'episode_b': on_grid(4)})
@@ -319,8 +321,16 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(layout, 'top+left_wrist+right_wrist_640x480')
             self.assertEqual(dataset.cameras, ['left_wrist', 'right_wrist', 'top'])
             self.assertEqual((dataset.info['codebase_version'], dataset.info['fps'], dataset.info['total_frames']),
-                             ('v3.0', 30, 7))
+                             ('loom-v1', 30, 7))
             self.assertNotIn('action', dataset.info['features'])
+            self.assertNotIn('task_index', dataset.info['features'])
+            self.assertNotIn('total_tasks', dataset.info)
+            self.assertNotIn('task_index', json.loads((dataset.root / 'meta/stats.json').read_text()))
+            self.assertFalse((dataset.root / 'meta/tasks.parquet').exists())
+            self.assertNotIn('tasks', dataset.episodes[0])
+            self.assertNotIn('task_index', pq.read_schema(dataset.data_path(dataset.episodes[0])).names)
+            self.assertEqual(dataset.annotations.get('episode_a'),
+                             [dict(type='task', start=0, end=3, text='pick')])
             exported = read_export(root / 'export')
             self.assertEqual([(e['episode_id'], e['length']) for e in exported], [('episode_a', 3), ('episode_b', 4)])
             for item in exported:
@@ -373,13 +383,12 @@ class ExportTests(unittest.TestCase):
 
     def test_annotations_use_shared_clock_and_clip(self):
         self.assertEqual(script.instructions('task', [], 100, 400),
-                         [{'start_ns': 0, 'end_ns': 300, 'text': 'task'}])
+                         [])
         self.assertEqual(script.instructions('task', [(150, 'a'), (300, 'b'), (500, 'c')], 100, 400),
-                         [{'start_ns': 0, 'end_ns': 50, 'text': 'task'},
-                          {'start_ns': 50, 'end_ns': 200, 'text': 'a'},
-                          {'start_ns': 200, 'end_ns': 300, 'text': 'b'}])
+                         [{'start_ns': 50, 'end_ns': 200, 'text': 'a'},
+                          {'start_ns': 200, 'end_ns': 301, 'text': 'b'}])
         self.assertEqual(script.instructions('task', [(50, 'old'), (100, 'new')], 100, 400),
-                         [{'start_ns': 0, 'end_ns': 300, 'text': 'new'}])
+                         [{'start_ns': 0, 'end_ns': 301, 'text': 'new'}])
 
     @unittest.skipUnless(MODEL.exists(), 'YAM asset package not installed')
     def test_fk_mount_origin_and_axes(self):

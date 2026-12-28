@@ -76,7 +76,7 @@ other hardware before treating it as a physical opening.
   `right_wrist`. Require all three RGB streams with one display frame per
   row. Ignore depth maps. The inspected RGB videos use AV1.
 - Use nonblank `default` track instructions on half-open source frame ranges.
-  Map an end of N to the last acquisition time. Fill gaps with `tasks[0]`.
+  An end of N includes the last sample. Keep `tasks[0]` as the separate goal.
   Other tracks may overlap and are ignored. Overlapping or out-of-range
   default segments fail conversion.
 

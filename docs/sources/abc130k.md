@@ -64,9 +64,9 @@ MCAP `log_time` must equal payload `seconds × 10⁹ + nanos` in Unix nanosecond
 Both files share this clock. Session metadata start and end times use
 **milliseconds**. Native rates vary, so the [30 fps grid](../contract/data/trajectory.md#resampled-input)
 uses acquisition times from all four state streams and the selected cameras.
-A subtask supersedes the full instruction from its timestamp until the next
-transition. Before the first subtask use the full instruction. The last
-annotation at a repeated time wins.
+Keep the full instruction as the episode goal. A subtask runs from its
+timestamp until the next transition or the end. Leave the prefix uncovered.
+The last annotation at a repeated time wins.
 
 Use `/top-camera` or the left stereo `/top-left-camera` as `top`.
 `/left-wrist-camera` and `/right-wrist-camera` supply the wrist views.

@@ -104,21 +104,19 @@ class BetaMappingTests(unittest.TestCase):
         for transform in transforms:
             np.testing.assert_allclose(transform[:3, :3], expected_axes, atol=1e-12)
 
-    def test_segment_boundaries_use_native_times_fill_gaps_and_reject_overlap(self):
+    def test_segment_boundaries_use_native_times_preserve_gaps_and_reject_overlap(self):
         row = {'task_name': 'Whole task', 'label_info': {'action_config': [
             {'start_frame': 1, 'end_frame': 3, 'action_text': 'Pick'},
         ]}}
         times = [1000, 1031, 1068, 1102]
         # The segment covers frames 1 and 2; frame 3, the last one, falls back to the task.
         self.assertEqual(script.instructions(row,times), [
-            {'start_ns':0,'end_ns':31,'text':'Whole task'},
             {'start_ns':31,'end_ns':102,'text':'Pick'},
-            {'start_ns':102,'end_ns':103,'text':'Whole task'},
         ])
         row['label_info']['action_config'][0]['end_frame']=4
-        self.assertEqual(script.instructions(row,times)[-1], {'start_ns':31,'end_ns':102,'text':'Pick'})
+        self.assertEqual(script.instructions(row,times)[-1], {'start_ns':31,'end_ns':103,'text':'Pick'})
         self.assertEqual(script.instructions({'task_name': 'Whole task'},times),
-                         [{'start_ns':0,'end_ns':102,'text':'Whole task'}])
+                         [])
         row['label_info']['action_config'].append({'start_frame':2,'end_frame':3,'action_text':'Overlap'})
         with self.assertRaisesRegex(ValueError,'Overlapping'):
             script.instructions(row,times)
@@ -152,7 +150,7 @@ class BetaExportTests(unittest.TestCase):
             convert('agibotworld_beta', root/'raw',root/'out')
             self.assertEqual(list(datasets(root/'out')), [LAYOUT])
             dataset = datasets(root/'out')[LAYOUT]
-            self.assertEqual((dataset.info['codebase_version'], dataset.info['fps']), ('v3.0', 30))
+            self.assertEqual((dataset.info['codebase_version'], dataset.info['fps']), ('loom-v1', 30))
             episode, = read_export(root/'out')
             self.assertEqual((episode['episode_id'], episode['length']), ('task_694_episode_123', 3))
             self.assertEqual(sorted(episode['cameras']), ['left_wrist', 'right_wrist', 'top'])
@@ -164,10 +162,10 @@ class BetaExportTests(unittest.TestCase):
             np.testing.assert_allclose(episode['right_gripper'], [0., .5, 1.], atol=1e-7, rtol=0)
             # Segments cover frames 0 and 1; the uncovered last frame falls back to the task name.
             self.assertEqual(episode['tasks'], ['Pick', 'Twist', 'Twist cap'])
-            self.assertEqual(episode['instructions'], [
-                {'start_ns': 0, 'end_ns': 33_333_333, 'text': 'Pick'},
-                {'start_ns': 33_333_333, 'end_ns': 66_666_667, 'text': 'Twist'},
-                {'start_ns': 66_666_667, 'end_ns': 66_666_667, 'text': 'Twist cap'}])
+            self.assertEqual(episode['annotations'], [
+                dict(type='subtask', start=0, end=1, text='Pick'),
+                dict(type='subtask', start=1, end=2, text='Twist'),
+                dict(type='task', start=0, end=3, text='Twist cap')])
             self.assert_video(episode, [0, 1, 2])
 
     def test_rows_at_another_rate_are_resampled_by_acquisition_time(self):

@@ -21,17 +21,9 @@ export class Instructions {
   load(episode) {
     const times = Object.values(episode.cameras)[0].times;
     const labels = episode.annotations;
-    const steps = labels ? labels.filter(row => row.type === 'subtask') :
-      episode.instructions.map((row, i, all) => ({
-        start: Math.round(row.start_ns * 30 / 1e9),
-        end: i === all.length - 1 ? times.length : Math.round(row.end_ns * 30 / 1e9),
-        text: row.text,
-      }));
-    this.panel.querySelector('h2').textContent = labels ? 'Episode instruction' : 'Frame instructions';
-    const goal = this.panel.querySelector('.goal');
-    goal.hidden = !labels;
-    goal.textContent = labels?.find(row => row.type === 'task')?.text ?? 'Not annotated';
-    this.panel.querySelector('h3').textContent = labels ? `Subtasks (${steps.length})` : 'Original timeline';
+    const steps = labels.filter(row => row.type === 'subtask');
+    this.panel.querySelector('.goal').textContent = labels.find(row => row.type === 'task')?.text ?? 'Not annotated';
+    this.panel.querySelector('h3').textContent = 'Subtasks (' + steps.length + ')';
     this.active = null;
     this.rows = intervals(steps, times.length);
     this.list.replaceChildren(...this.rows.map(row => {

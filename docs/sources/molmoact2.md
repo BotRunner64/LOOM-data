@@ -45,7 +45,7 @@ at nominal 30 fps and resample other rates.
   separate files. Adding them to sample times would misalign the views.
 - Prefer a nonblank `tasks_annotated.parquet` entry for the episode. Otherwise
   join each `task_index` to `tasks.parquet` using its `__index_level_0__` text.
-  Metadata task tables take precedence over cached text in `episode.json`.
+  A single instruction is the goal. Multiple runs become timed subtasks.
   The fallback indexes and episode task list must agree even with an annotation.
 
 ## Diagnose a length mismatch

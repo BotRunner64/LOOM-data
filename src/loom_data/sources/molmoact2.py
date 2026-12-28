@@ -117,7 +117,8 @@ def write_episode(episode_id, destination, times, streams, annotation, cameras, 
     # are already aligned. Rows pass through at a nominal 30 fps; otherwise they are resampled.
     grid = table_grid(times, fps)
     length = write_frames(destination, {name: (times, values) for name, values in streams.items()},
-                          annotation, times[0], grid)
+                          annotation if len(annotation) > 1 else [], times[0], grid,
+                          task=annotation[0]['text'] if len(annotation) == 1 else None)
     videos = {}
     for key, camera in cameras.items():
         print(f'  {camera}', flush=True)

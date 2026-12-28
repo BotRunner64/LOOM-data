@@ -421,7 +421,7 @@ class ParallelDetectionTests(unittest.TestCase):
         # info.json disagreeing with the episode metadata, or not describing a contract dataset.
         for old, new, message in (('"total_episodes": 5', '"total_episodes": 4', 'invalid, duplicate or missing'),
                                   ('"fps": 30', '"fps": 15', 'not a contract dataset'),
-                                  ('"v3.0"', '"v2.1"', 'not a contract dataset'),
+                                  ('"loom-v1"', '"v2.1"', 'not a contract dataset'),
                                   ('{', '', 'not an exported dataset')):
             text = saved[1].decode()
             self.assertIn(old, text)

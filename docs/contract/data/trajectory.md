@@ -10,7 +10,8 @@ streams. The episode keeps its identity and needs no second export.
 ## 1. What a demonstration records
 
 Each episode has **one measured state and one image per camera at every
-tick** of a 30 fps clock. Each frame has a text instruction. Each hand has an absolute pose at the gripper
+tick** of a 30 fps clock. Instructions can cover the whole episode, parts
+of it, or none of it. Each hand has an absolute pose at the gripper
 mount and a normalized opening. These observations are enough to derive
 motion over any interval inside the episode.
 
@@ -35,7 +36,7 @@ See [coordinate frames](#4-state-and-coordinate-frames) for the derivation,
 [synchronization](#3-frame-clock-and-synchronization) for the timing rules
 and the [Python example](#read-an-episode-in-python) for a working reader.
 
-Each camera layout is a LeRobot v3.0 dataset. The same rules apply before
+Each camera layout is one trajectory dataset. The same rules apply before
 and after [cleaning](../anomaly.md). The [source guides](../../../README.md#choose-a-source)
 explain how each adapter interprets native observations.
 
@@ -54,8 +55,8 @@ layout alone tells us nothing about camera extrinsics or robot identity.
 ├── meta/
 │   ├── info.json
 │   ├── stats.json
-│   ├── tasks.parquet
 │   └── episodes/chunk-000/file-000.parquet
+├── annotations.parquet
 ├── data/chunk-000/file-000.parquet
 └── videos/observation.images.<camera_id>/chunk-000/file-000.mp4
 ```
@@ -76,8 +77,9 @@ episodes. Each episode has a separate MP4 per camera.
 
 `meta/info.json` declares `fps = 30`, the feature names and shapes, file
 templates and counts. `total_episodes` counts episode rows and `total_frames`
-is the sum of their lengths, counted once across all cameras. The writer
-sets `codebase_version = "v3.0"`.
+is the sum of their lengths, counted once across all cameras. The current
+writer emits the fixed marker `codebase_version = "loom-v1"` and the reader
+checks it.
 
 `stats.json` supplies `min`, `max`, `mean`, `std` and `count`.
 Image statistics use RGB values scaled to [0, 1] on a reduced image
@@ -97,7 +99,6 @@ absolute time connects different episodes.
 | `frame_index` | int64 | Frame within the episode, 0 through `length - 1` |
 | `timestamp` | float32 | Seconds within the episode |
 | `observation.state` | float32[26] | Two poses and two openings |
-| `task_index` | int64 | Active instruction in the layout's task table |
 
 ### Row-aligned input
 
@@ -216,15 +217,9 @@ Update this table and `contract.RESOLUTIONS` together.
 
 ## 6. Instructions
 
-The optional [text annotations](../annotation.md) separate episode goals
-from timed subtasks and allow gaps. The LeRobot frame table keeps its original
-single instruction per frame.
-
-Every frame has exactly one nonblank UTF-8 instruction. Join `task_index` to
-`meta/tasks.parquet`, where the text is the `task` index column. An episode
-with one instruction repeats the same index. For subtasks the latest start
-at or before the frame determines the text. The first text covers any prefix
-before its start. A transition exactly at frame time applies to that frame.
+[`annotations.parquet`](../annotation.md) is the only source of text.
+Join by `episode_id`. At frame `k`, select rows with `start <= k < end`.
+An episode goal and a subtask may both apply. Either may be absent.
 
 ## 7. Episode metadata
 
@@ -242,8 +237,7 @@ after trimming.
 `[dataset_from_index, dataset_to_index)` spans `length` global rows. Use
 `data/chunk_index` and `data/file_index` for the frame table. For each video
 key, `videos/<key>/` prefixes the file and chunk indexes and the time bounds
-`from_timestamp = 0` and `to_timestamp = length / 30`. The episode's `tasks`
-list summarizes texts. Only the frame table specifies when they apply.
+`from_timestamp = 0` and `to_timestamp = length / 30`.
 
 ## Read an episode in Python
 
@@ -259,11 +253,12 @@ from loom_data.contract import Dataset
 
 dataset = Dataset(Path(sys.argv[1]))
 episode = dataset.episodes[0]
-state, instructions = dataset.frames(episode)
+state = dataset.frames(episode)
+labels = dataset.annotations.get(episode["episode_id"])
 position = state[:, :3]
 rotation = state[0, 3:12].reshape(3, 3, order="F")
 step = rotation.T @ (position[1] - position[0])
-print(episode["episode_id"], state.shape, instructions[0])
+print(episode["episode_id"], state.shape, labels)
 print("Left opening", state[0, 12], "next displacement in metres", step)
 for camera in dataset.cameras:
     path, first = dataset.video(episode, camera)
@@ -271,6 +266,5 @@ for camera in dataset.cameras:
 PY
 ```
 
-The reader returns an `N × 26` array in float64 for computation and N strings.
-On disk the state is float32. For frame `k`, use `state[k]`, `instructions[k]`
-and display frame `first + k` of each video. LOOM writes `first = 0`.
+The reader returns an `N × 26` array in float64 for computation.
+On disk the state is float32. For frame `k`, use `state[k]` and display frame `first + k` of each video. LOOM writes `first = 0`.
