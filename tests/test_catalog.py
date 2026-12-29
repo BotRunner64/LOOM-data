@@ -96,15 +96,15 @@ class CatalogTests(unittest.TestCase):
         make_dataset(self.root / 'layout', {k: {'left_gripper': [0., 0.]} for k in ('one', 'two')})
         trajectory = dict(source='robot', path=self.root / 'layout')
         catalog = build_catalog(self.path, [trajectory, self.image, self.video()])
-        valid = [pair(0, 'history', 0), pair(0, 'goal', 0), pair(0, 'goal', 2),
-                 pair(0, 'demo', 1), pair(0, 'demo', 4), pair(0, 'calibration', 1)]
+        valid = [pair(0, 'same_task', 4), pair(0, 'same_scene', 4), pair(2, 'same_scene', 0),
+                 pair(2, 'same_scene', 2), pair(4, '同一场景', 2), pair(1, 'custom', 1)]
         write_pairs(self.pairs, catalog, valid)
-        for invalid in [pair(0, 'unknown', 1), pair(0, 'demo', 0), pair(0, 'demo', 2),
-                        pair(0, 'goal', 1), pair(0, 'calibration', 0), pair(0, 'calibration', 4),
-                        pair(1, 'history', 0), pair(0, 'demo', 5), pair(4, 'goal', 2),
-                        dict(valid[0], start=0), valid[0]]:
+        for invalid in [pair(0, '', 1), pair(0, ' \t', 1), pair(0, None, 1), pair(None, 'custom', 1),
+                        pair(5, 'custom', 0), pair(0, 'custom', 5), dict(valid[0], start=0), valid[0]]:
             with self.assertRaises(ValueError):
                 write_pairs(self.pairs, catalog, [valid[0], invalid])
+        with self.assertRaises(ValueError):
+            write_pairs(self.pairs, catalog, [pair(0, 7, 1)])
         self.assertCountEqual(read_pairs(self.pairs, catalog).to_pylist(), valid)
         other = build_catalog(self.root / 'other.parquet', [trajectory, self.image, self.video()])
         with self.assertRaisesRegex(ValueError, 'different catalog'):

@@ -1,46 +1,40 @@
 # Pairing
 
-A row gives one candidate reference for one target trajectory. Using the
-[example catalog](catalog.md), trajectory 0 can supply its own history,
-use a human video as a demonstration and use a still image as a goal.
+Each row represents a directed relation from one [Catalog](catalog.md)
+item to another or to itself. Both endpoints refer to whole items.
 
 | target | type | reference |
 |---:|---|---:|
-| 0 | history | 0 |
-| 0 | demo | 2 |
-| 0 | goal | 3 |
+| 0 | same_task | 2 |
+| 0 | same_scene | 2 |
+| 3 | same_scene | 0 |
+| 3 | same_scene | 3 |
 
-Store these three non-null columns in a separate Parquet file. Both endpoints
-are int64 catalog IDs. The UTF-8 `type` defines what the reference means.
+In the example catalog, trajectory 0 and video 2 share two relations.
+Image 3 is also a target. The relation names above are examples.
+Each application defines its own names and their meaning.
 
-| Type | Valid reference | Selection rule |
+## File format
+
+Store the table in a separate Parquet file outside the datasets, for example
+`pairing/pairs.parquet`. Its `loom.catalog` metadata must match the catalog's
+`loom.catalog` value. The table has exactly three columns in this order.
+All values are required.
+
+| Column | Type | Meaning |
 |---|---|---|
-| `history` | The target itself | Draw earlier observations without revealing the future. |
-| `goal` | The target itself or a standalone image | Select a goal frame at sampling time or use the image. |
-| `demo` | Another trajectory or a video | Choose a demonstration of the intended task. |
-| `calibration` | Another trajectory | Keep the physical setup fixed. A short different task can suffice. |
+| `target` | int64 | Catalog `id` of the target item |
+| `type` | UTF-8 string | Any nonblank relation name |
+| `reference` | int64 | Catalog `id` of the reference item |
 
-Each distinct triple occurs at most once. The reverse direction needs its own
-row. A target may have several candidates or none. Pairing stores no intervals,
-frame offsets or camera choices. A matching camera layout alone cannot establish
-the same setup. The pair producer supplies evidence for task and setup matches.
+## Validity
 
-```python
-from loom_data.catalog import Catalog
-from loom_data.pairing import read_pairs, write_pairs
-
-catalog = Catalog("catalog/catalog.parquet")
-path = "pairing/pairs.parquet"
-write_pairs(path, catalog, [
-    {"target": 0, "type": "history", "reference": 0},
-    {"target": 0, "type": "demo", "reference": 2},
-    {"target": 0, "type": "goal", "reference": 3},
-])
-print(read_pairs(path, catalog))
-```
-
-The writer accepts rows or an Arrow table and replaces the complete file.
-It records the catalog's `loom.catalog` metadata and sorts by the three
-columns above. The reader checks the collection, endpoints, allowed types
-and uniqueness. Removing a referenced item invalidates the affected table.
-New items can be added to the catalog without rewriting existing pairs.
+- Both IDs must exist in the same catalog. Either endpoint can be any item
+  type. Self-pairs (`target = reference`) are valid.
+- Each `(target, type, reference)` triple is unique within the file.
+  Relation names are compared exactly.
+- A row implies no reverse relation. A target may have zero or more
+  references per relation. An empty table with the required schema and
+  metadata is valid.
+- Row order carries no meaning. Pairs contain no frame numbers, time
+  intervals or camera selections.
