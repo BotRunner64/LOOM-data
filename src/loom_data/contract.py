@@ -1,7 +1,7 @@
 """The export contract in code: names, schemas, writers, readers and validation.
 
 The on-disk format is defined in
-docs/contract/export-contract.md: a LOOM v1 dataset per camera layout.
+docs/contract/data/trajectory.md: a LOOM v1 dataset per camera layout.
 
 Converters stage one directory per episode (`frames.parquet` and sparse annotations plus one MP4 per
 camera, already synchronized at 30 fps); `build_dataset` assembles staged

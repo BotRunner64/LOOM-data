@@ -2,7 +2,7 @@
 
 An Image dataset needs one index, `images.parquet`, and the still images
 it points to. Add [`annotations.parquet`](../annotation.md#image-files)
-only for labeled images. The current LOOM tools implement trajectories only.
+only for labeled images. The catalog can index standalone images.
 
 Use Image for standalone photos, illustrations, diagrams and generated
 images. If a goal is already visible in a [trajectory](trajectory.md) or
@@ -19,6 +19,6 @@ Each row identifies one image. Both columns are required, nonempty UTF-8 strings
 | sketch_003 | diagrams/grasp.webp |
 
 - `image_id` is unique within the dataset and stays stable across file moves
-  and row reordering. Across datasets, use the caller's `(dataset_id, image_id)`.
+  and row reordering. Across datasets, use the [catalog ID](../catalog.md).
 - Resolve `path` relative to the directory containing `images.parquet`.
   File names, directory layout and image formats may vary.

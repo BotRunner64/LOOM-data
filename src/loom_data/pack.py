@@ -1,4 +1,4 @@
-"""Pack the videos of exported datasets into large shard files, per docs/contract/packed-contract.md.
+"""Pack the videos of exported datasets into large shard files, per docs/contract/packed.md.
 
 The packets are copied byte for byte from the export MP4s; nothing is decoded or re-encoded.
 A dataset is packed shard by shard: a shard is committed when its index fragment is written,

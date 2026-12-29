@@ -37,8 +37,7 @@ export class EpisodeBrowser {
   render() {
     const options = this.page.episodes.map((id, i) => {
       const goal = this.page.goals?.[i];
-      const label = this.page.source ? id.split(':')[1] : id;
-      return new Option(goal ? goal + ' — ' + label : label, id);
+      return new Option(goal ? goal + ' — ' + id : id, id);
     });
     // An anomaly can jump to an episode outside the current page.
     if (this.selectedId && !this.page.episodes.includes(this.selectedId)) {
@@ -48,20 +47,20 @@ export class EpisodeBrowser {
     if (this.selectedId) this.select.value = this.selectedId;
   }
 
-  async request(offset, initial = false, source = this.source?.value) {
+  async request(offset, initial = false, id = null) {
     this.controller?.abort();
     const controller = this.controller = new AbortController();
     const token = ++this.generation;
     this.setBusy(true);
     try {
       const query = new URLSearchParams({offset: String(offset), limit: '100'});
-      if (source) query.set('source', source);
+      if (!initial && this.source?.value) query.set('source', this.source.value);
+      if (id) query.set('id', id);
       const response = await fetch((initial ? './api/dataset?' : './api/episodes?') + query,
         {signal: controller.signal});
       if (!response.ok) throw new Error(await response.text());
       const page = await response.json();
       if (token !== this.generation) return null;
-      if (initial && offset && !page.episodes.length) return this.request(0, true, source);
       this.page = page;
       if (initial && page.sources) {
         this.source.replaceChildren(...Object.entries(page.sources).map(([name, count]) =>
@@ -69,7 +68,7 @@ export class EpisodeBrowser {
         this.source.value = page.source;
         this.source.hidden = this.random.hidden = false;
       }
-      if (initial) this.selectedId = page.episodes[0] ?? null;
+      if (initial) this.selectedId = page.episodes.includes(id) ? id : page.episodes[0] ?? null;
       this.render();
       this.status.textContent = page.total
         ? `${page.offset + 1}–${page.offset + page.episodes.length} of ${page.total.toLocaleString()}`
@@ -83,14 +82,8 @@ export class EpisodeBrowser {
     }
   }
 
-  async initialize(params = new URLSearchParams()) {
-    const source = params.get('source');
-    const n = Number(params.get('index'));
-    const index = source && Number.isSafeInteger(n) && n > 0 ? n : 0;
-    const position = index % this.page.limit;
-    const page = await this.request(index - position, true, source);
-    if (page?.source && page.episodes[position]) this.setSelected(page.episodes[position]);
-    return page;
+  initialize(params = new URLSearchParams()) {
+    return this.request(0, true, params.get('id'));
   }
 
   async loadPage(offset, position = 0) {

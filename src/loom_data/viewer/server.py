@@ -14,6 +14,7 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
+from loom_data.catalog import Catalog
 from loom_data.contract import STATE_NAMES, STATE_SLICES, Dataset, frame_times, is_pose
 
 HERE = Path(__file__).resolve().parent
@@ -52,36 +53,39 @@ class EpisodeIndex:
         pass
 
 
-class Catalog:
+class LayoutBrowser:
     """Page across layouts by source, opening only layouts touched by a request."""
 
-    def __init__(self, manifest):
-        self.layouts = json.loads(manifest.read_text(encoding='utf-8'))
+    def __init__(self, path):
+        self.catalog = Catalog(path)
         self.sources = {}
         self.ends = {}
-        for i, row in enumerate(self.layouts):
-            source = row['source']
-            if not source or row['episodes'] <= 0:
-                raise ValueError('Invalid source or episode count')
-            self.sources[source] = self.sources.get(source, 0) + row['episodes']
-            self.ends.setdefault(source, []).append((self.sources[source], i))
+        self.starts = {}
+        for storage in self.catalog.trajectories:
+            source, key = storage.source, storage.storage_id
+            self.starts[key] = self.sources.get(source, 0)
+            self.sources[source] = self.starts[key] + len(storage.ids)
+            self.ends.setdefault(source, []).append((self.sources[source], key))
         if not self.sources:
-            raise ValueError('Empty layout catalog')
+            raise ValueError('Catalog contains no trajectories')
         self.open = lru_cache(maxsize=32)(self._open)
 
-    def _open(self, i):
-        if not 0 <= i < len(self.layouts):
-            raise KeyError(i)
-        row = self.layouts[i]
-        path = Path(row['path'])
-        index = EpisodeIndex(path)
-        if index.total != row['episodes']:
-            raise ValueError(f'Outdated episode count for {path}')
+    def _open(self, key):
+        storage = self.catalog.storages[key]
+        index = EpisodeIndex(storage.path)
+        index.global_ids = storage.align_episodes(index.dataset.episodes)
         return index
 
     def page(self, query):
         offset, limit = episode_page_bounds(query)
         source = query.get('source', [next(iter(self.sources))])[0]
+        if 'id' in query:
+            key = int(query['id'][0])
+            storage, eid = self.catalog.resolve(key)
+            i = storage.storage_id
+            source = storage.source
+            position = self.starts[i] + self.open(i).record(eid)['episode_index']
+            offset = position - position % limit
         ends = self.ends[source]
         cursor = bisect_right(ends, offset, key=lambda item: item[0])
         ids, goals = [], []
@@ -91,15 +95,17 @@ class Catalog:
             start = max(0, offset - (end - index.total))
             for episode in index.dataset.episodes[start:start + limit - len(ids)]:
                 eid = episode['episode_id']
-                ids.append(f'{i}:{eid}')
+                ids.append(str(index.global_ids[episode['episode_index']]))
                 goals.append(index.goal(eid))
             cursor += 1
         return {'sources': self.sources, 'source': source, 'episodes': ids, 'goals': goals,
                 'total': self.sources[source], 'offset': offset, 'limit': limit}
 
     def resolve(self, key):
-        i, eid = key.split(':', 1)
-        return self.open(int(i)).resolve(eid)
+        storage, eid = self.catalog.resolve(int(key))
+        if storage.type != 'trajectory':
+            raise ValueError('The viewer requires a trajectory')
+        return self.open(storage.storage_id).resolve(eid)
 
     def close(self):
         self.open.cache_clear()
@@ -264,7 +270,7 @@ def serve(root, host, port, anomalies_path=None):
     if root.is_file():
         if anomalies_path:
             raise ValueError('Anomaly overrides require one layout')
-        episode_index = Catalog(root)
+        episode_index = LayoutBrowser(root)
         anomalies = None
     else:
         episode_index = EpisodeIndex(root)
@@ -413,7 +419,7 @@ def serve(root, host, port, anomalies_path=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='loom-data view', description=__doc__.split('\n\n')[0])
-    parser.add_argument('dataset', type=Path, help='Exported layout directory or layouts.json catalog')
+    parser.add_argument('dataset', type=Path, help='Exported layout or catalog.parquet')
     parser.add_argument('--anomalies', type=Path,
                         help='Anomaly JSONL report (default: <dataset>/anomalies.jsonl if present)')
     parser.add_argument('--host', default='127.0.0.1')

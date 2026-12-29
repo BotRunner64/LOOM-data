@@ -6,7 +6,7 @@ text to attach. The index doubles as the dataset description.
 
 Use Video for recordings without measured state. To use just the images
 from a [trajectory](trajectory.md), read its existing camera streams directly.
-The current LOOM tools only implement the trajectory format.
+The catalog can index standalone videos. The viewer plays trajectories.
 
 ## Video index
 
@@ -27,7 +27,7 @@ All columns are required and non-null.
 
 - `video_id`, `view` and `path` are nonempty strings. The pair
   `(video_id, view)` is unique. Keep the recording ID stable across moves
-  and reordering. Across datasets, use the caller's `(dataset_id, video_id)`.
+  and reordering. Across datasets, use the [catalog ID](../catalog.md).
 - Resolve each path relative to the directory containing `videos.parquet`.
   File names, directory layout and codec are unrestricted.
 - `fps` is a finite positive float64. `length` is the positive int64 frame

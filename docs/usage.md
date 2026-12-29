@@ -286,10 +286,11 @@ at startup. Restart it after changes.
 Click any interval, including a gap, to seek to its first frame. **State**
 switches back to curves and poses. All text comes from `$layout/annotations.parquet`.
 
-To browse a full export, run `loom-data view /path/to/layouts.json`. Each entry
-in the JSON array gives a `source`, absolute layout `path` and `episodes` count.
-Choose a source and an episode, or use **Random** within that source. The URL
-restores the selection while the catalog order stays unchanged.
+To browse trajectories by stable ID, [build a catalog](contract/catalog.md)
+and run `loom-data view catalog/catalog.parquet`. A bookmark such as
+`?id=42` resolves from the catalog even when the list changes.
+
+Choose a source and an episode, or use **Random** within that source.
 
 Filter the anomaly report by episode, reason or stream. Select a range, pause and use the arrow
 keys with focus on the images or curves. Select a thumbnail to switch the main

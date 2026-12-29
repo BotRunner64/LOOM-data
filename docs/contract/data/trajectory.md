@@ -224,10 +224,9 @@ An episode goal and a subtask may both apply. Either may be absent.
 ## 7. Episode metadata
 
 Each row in `meta/episodes/` describes one episode. Its `episode_id` is a
-string matching `[A-Za-z0-9_-]+`, unique within this dataset. Use the pair
-`(dataset_id, episode_id)` to refer to it across datasets. The caller assigns
-a stable ID to each dataset in its collection. Existing exports need no
-extra column.
+string matching `[A-Za-z0-9_-]+`, unique within this dataset. Across datasets,
+use the integer [catalog ID](../catalog.md). The local episode table
+keeps its existing columns.
 
 The integer `episode_index` is dense from zero within the current layout.
 Cleaning can change that index and trim frames while preserving the ID.

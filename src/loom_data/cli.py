@@ -9,6 +9,7 @@ COMMANDS = {
     'convert': ('loom_data.convert.job', 'convert a source dataset to the export contract'),
     'check': ('loom_data.check.job', 'detect anomalies in an exported dataset'),
     'clean': ('loom_data.check.clean', 'clean a dataset in place and save originals of changed or dropped episodes'),
+    'catalog': ('loom_data.catalog', 'index trajectory, video and image datasets by stable integer ID'),
     'pack': ('loom_data.pack', 'pack the videos of exported datasets into large files for training'),
     'stats': ('loom_data.check.dataset_stats', 'episode counts and durations of exported datasets'),
     'anomaly-stats': ('loom_data.check.anomaly_stats', 'summarize anomaly reports'),

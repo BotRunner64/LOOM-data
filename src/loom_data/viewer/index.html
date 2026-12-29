@@ -650,8 +650,7 @@ async function load(id, startNs = 0) {
       const page = episodeBrowser.page;
       if (page.source) {
         const url = new URL(location.href);
-        url.searchParams.set('source', page.source);
-        url.searchParams.set('index', page.offset + page.episodes.indexOf(id));
+        url.searchParams.set('id', id);
         history.replaceState(null, '', url);
       }
       $('play').disabled = false; $('timeline').disabled = false;

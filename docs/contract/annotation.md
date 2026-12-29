@@ -9,6 +9,10 @@ or a [whole image](#image-files).
 | [Video](data/video.md#frame-clock) | `video_id` | Recording's `fps` in `videos.parquet` | File optional |
 | [Image](data/image.md#image-index) | `image_id` | None | File optional |
 
+For a cross-dataset lookup, [Catalog](catalog.md) exposes
+`catalog.annotations(id)` as rows of `id, type, start, end, text`.
+Image rows return `None` for both bounds. The files keep their local IDs.
+
 ## Timed annotations
 
 Trajectory and Video use five columns. Measure intervals on the recording's

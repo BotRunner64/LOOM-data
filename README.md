@@ -46,5 +46,6 @@ supports the conversion.
 
 - [Run a conversion](docs/usage.md) or [add a source](docs/development.md#add-a-source).
 - [Read a LOOM episode](docs/contract/data/trajectory.md#read-an-episode-in-python) or [inspect it in the viewer](docs/usage.md#inspect-a-layout).
+- [Index multiple sources](docs/contract/catalog.md) or [link reference candidates](docs/contract/pairing.md).
 - [Read task and subtask annotations](docs/contract/annotation.md).
 - [Review anomaly and cleaning rules](docs/contract/anomaly.md) or [pack videos for training](docs/usage.md#pack-videos-for-training).

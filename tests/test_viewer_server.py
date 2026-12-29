@@ -15,6 +15,7 @@ import pyarrow.parquet as pq
 
 from support import IDENTITY_POSE, make_dataset
 from loom_data import annotations, contract
+from loom_data.catalog import build_catalog
 from loom_data.sync import frame_ns
 from loom_data.viewer.server import (
     EpisodeIndex, FrameReader, read_anomalies, read_episode, serve,
@@ -182,24 +183,38 @@ class ExportViewerTests(unittest.TestCase):
         other = make_dataset(second, still('sample', 'last'))
         annotations.write(second / 'annotations.parquet', other.episodes, [
             dict(episode_id='sample', type='task', start=0, end=2, text='Second goal')])
-        self.root = first.parent / 'layouts.json'
-        self.root.write_text(json.dumps([
-            dict(source='a', path=str(first), episodes=1),
-            dict(source='a', path=str(second), episodes=2),
-            dict(source='b', path=str(first), episodes=1),
-        ]))
+        third = first.parent / 'third'
+        shutil.copytree(first, third)
+        self.root = first.parent / 'catalog.parquet'
+        build_catalog(self.root, [dict(source='a', path=first), dict(source='a', path=second),
+                                  dict(source='b', path=third)])
         page = json.loads(self.request('/api/dataset?limit=2')[1])
         self.assertEqual(page['sources'], {'a': 3, 'b': 1})
-        self.assertEqual(page['episodes'], ['0:sample', '1:sample'])
+        self.assertEqual(page['episodes'], ['0', '1'])
         self.assertEqual(page['goals'], [None, 'Second goal'])
         self.assertEqual(json.loads(self.request('/api/episodes?offset=1')[1])['episodes'],
-                         ['1:sample', '1:last'])
-        self.assertEqual(json.loads(self.request('/api/episodes?source=b')[1])['episodes'], ['2:sample'])
-        episode = json.loads(self.request('/api/episode?id=1%3Asample')[1])
+                         ['1', '2'])
+        self.assertEqual(json.loads(self.request('/api/episodes?source=b')[1])['episodes'], ['3'])
+        episode = json.loads(self.request('/api/episode?id=1')[1])
         self.assertEqual(episode['episode_id'], 'sample')
         self.assertEqual(episode['annotations'][0]['text'], 'Second goal')
-        for bad in ('/api/episode?id=-1:sample', '/api/episode?id=3:sample', '/api/episodes?source=z'):
+        self.assertEqual(json.loads(self.request('/api/dataset?id=3')[1])['source'], 'b')
+        for bad in ('/api/episode?id=-1', '/api/episode?id=4', '/api/episodes?source=z'):
             self.assertEqual(self.request(bad)[0], 400)
+
+    def test_integer_catalog_keys_across_layouts(self):
+        first = self.root
+        second = first.parent / 'second'
+        make_dataset(second, still('sample', 'last'))
+        self.root = first.parent / 'catalog.parquet'
+        build_catalog(self.root, [dict(source='a', path=p) for p in [first, second]])
+        page = json.loads(self.request('/api/dataset')[1])
+        self.assertEqual(page['episodes'], ['0', '1', '2'])
+        linked = json.loads(self.request('/api/dataset?id=2&limit=1')[1])
+        self.assertEqual(linked['episodes'], ['2'])
+        self.assertEqual(linked['offset'], 2)
+        self.assertEqual(json.loads(self.request('/api/episode?id=2')[1])['episode_id'], 'last')
+        self.assertEqual(self.request('/api/episode?id=3')[0], 400)
 
     def test_episode_pages_respect_custom_limits(self):
         self.rebuild(still('Alpha_1', 'other', 'alpha_2', 'alpha_3'))

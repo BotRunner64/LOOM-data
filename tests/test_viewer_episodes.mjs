@@ -126,16 +126,31 @@ test('catalog links, source switches and random picks select the right layout', 
   const sources = {a: 1, b: 110};
   globalThis.fetch = async url => {
     const params = new URL(url, 'http://localhost').searchParams;
-    const source = params.get('source');
-    const data = page(Number(params.get('offset')), sources[source]);
-    return response({...data, sources, source, episodes: data.episodes.map(id => source + ':' + id)});
+    const source = params.get('source') ?? 'b';
+    const offset = params.get('id') === '108' ? 100 : Number(params.get('offset'));
+    const data = page(offset, sources[source]);
+    const episodes = data.episodes.map((_, i) => String(source === 'b' ? offset + i : 110));
+    return response({...data, sources, source, episodes});
   };
-  await browser.initialize(new URLSearchParams('source=b&index=108'));
-  assert.equal(elements.select.value, 'b:episode_108');
-  assert.equal(elements.select.options[8].text, 'episode_108');
+  await browser.initialize(new URLSearchParams('id=108'));
+  assert.equal(elements.select.value, '108');
+  assert.equal(elements.select.options[8].text, '108');
   elements.source.value = 'a';
   await elements.source.events.change();
-  assert.equal(elements.select.value, 'a:episode_0');
+  assert.equal(elements.select.value, '110');
   await elements.random.events.click();
-  assert.deepEqual(selected, ['a:episode_0', 'a:episode_0']);
+  assert.deepEqual(selected, ['110', '110']);
+});
+
+test('catalog bookmarks restore the integer ID on the resolved page', async () => {
+  const elements = Object.fromEntries(['select', 'previous', 'next', 'status', 'source', 'random']
+    .map(id => [id, new Element()]));
+  const browser = new EpisodeBrowser(elements, () => {});
+  globalThis.fetch = async url => {
+    assert.equal(new URL(url, 'http://localhost').searchParams.get('id'), '0');
+    return response({...page(100, 102), sources: {a: 102}, source: 'a', episodes: ['55', '0']});
+  };
+  await browser.initialize(new URLSearchParams('id=0'));
+  assert.equal(elements.select.value, '0');
+  assert.equal(elements.select.options[1].text, '0');
 });
