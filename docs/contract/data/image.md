@@ -1,16 +1,22 @@
 # Image contract
 
-An Image dataset needs one index, `images.parquet`, and the still images
-it points to. Add [`annotations.parquet`](../annotation.md#image-files)
-only for labeled images. The catalog can index standalone images.
-
-Use Image for standalone photos, illustrations, diagrams and generated
-images. If a goal is already visible in a [trajectory](trajectory.md) or
-[video](video.md), reference the source frame directly to avoid a second copy.
+An image can be a standalone file or a specific frame of a recording.
+For example, if frame 810 shows the completed task, index that frame once
+and use the image's [catalog ID](../catalog.md) in [pairs](../pairing.md).
+Training can read the original frame without storing a second copy.
 
 ## Image index
 
-Each row identifies one image. Both columns are required, nonempty UTF-8 strings.
+Each dataset has one `images.parquet` index. Use exactly one of the two
+column sets below for the entire dataset. The columns identify the storage
+form. All values are required. Strings must be nonblank UTF-8.
+
+Each row identifies one image. Its `image_id` is a string unique within
+the dataset and stable across moves and reordering. Both forms use catalog
+type `image` and optionally [`annotations.parquet`](../annotation.md#image-files)
+for labels on the whole image.
+
+### File
 
 | image_id | path |
 |---|---|
@@ -18,7 +24,33 @@ Each row identifies one image. Both columns are required, nonempty UTF-8 strings
 | mug_002 | objects/mug.png |
 | sketch_003 | diagrams/grasp.webp |
 
-- `image_id` is unique within the dataset and stays stable across file moves
-  and row reordering. Across datasets, use the [catalog ID](../catalog.md).
-- Resolve `path` relative to the directory containing `images.parquet`.
-  File names, directory layout and image formats may vary.
+Resolve the string `path` relative to the directory containing
+`images.parquet`. File names, directory layout and image formats may vary.
+
+### Frame
+
+| image_id | source_id | frame_index | camera |
+|---|---:|---:|---|
+| goal_007 | 0 | 810 | top |
+| fold_side | 2 | 239 | side |
+
+Register the source recordings first. Copy the catalog's `loom.catalog`
+value into the Parquet metadata of `images.parquet`. Reject the index if
+that value is missing or differs from the catalog used to resolve the rows.
+
+- `source_id` is the int64 catalog ID of an existing [trajectory](trajectory.md)
+  or [video](video.md). Only these two types can supply frames.
+- `frame_index` is an int64 position on that recording's own frame clock,
+  with `0 <= frame_index < length`.
+- `camera` is the exact trajectory camera name (e.g. `top`) or video
+  `view` (e.g. `side`). The named stream must exist in the recording.
+
+After trimming or resampling a recording, remap references to the same
+images. Retire any images whose frames are gone and refresh affected pairs.
+
+## Switching storage
+
+To cache selected frames as standalone files, export the images and replace
+the dataset's Frame index with a File index. Keep the same `source`,
+`storage_id` and `image_id` values when refreshing the same catalog.
+The image IDs in the catalog and all existing pairs then stay valid.
