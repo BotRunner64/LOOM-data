@@ -2,7 +2,8 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Exported Data Inspector</title>
+<title>Data Inspector</title>
+<link rel="icon" href="data:,">
 <style>
   :root {
     color-scheme: light dark;
@@ -25,7 +26,7 @@
   .app { width: min(1560px, calc(100% - 40px)); margin: 0 auto; padding: 16px 0 24px; }
   .masthead { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin-bottom: 10px; }
   .eyebrow { color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 4px; }
-  h1 { font-size: 26px; letter-spacing: -.03em; line-height: 1.2; margin: 0; }
+  h1 { white-space: nowrap; font-size: 26px; letter-spacing: -.03em; line-height: 1.2; margin: 0; }
   h2 { font-size: 18px; letter-spacing: -.02em; margin: 0; }
   h3 { font-size: 16px; margin: 0; }
   .field { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
@@ -43,17 +44,17 @@
   .task strong { font-size: 16px; font-weight: 600; line-height: 1.4; }
   .transport { display: flex; align-items: center; gap: 16px; padding: 8px 12px; margin-bottom: 14px;
     border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
-  #play { flex: none; padding: 7px 16px; border: 0; border-radius: 9px; background: var(--accent); color: #fff;
+  #play, #ref-play { flex: none; padding: 7px 16px; border: 0; border-radius: 9px; background: var(--accent); color: #fff;
     font-weight: 600; cursor: pointer; }
-  @media (prefers-color-scheme: dark) { #play { color: #101b29; } }
+  @media (prefers-color-scheme: dark) { #play, #ref-play { color: #101b29; } }
   .scrub { flex: 1; min-width: 0; }
-  #timeline { width: 100%; margin: 2px 0 5px; accent-color: var(--accent); cursor: pointer; }
+  #timeline, #ref-timeline { width: 100%; margin: 2px 0 5px; accent-color: var(--accent); cursor: pointer; }
   .scrub-label { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
   #time { font-variant-numeric: tabular-nums; }
   .workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .surface { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
   .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 8px; }
-  #camera-name { color: var(--muted); font-size: 14px; font-weight: 500; margin-left: 8px; }
+  .camera-name, .catalog-id { color: var(--muted); font-size: 14px; font-weight: 500; margin-left: 8px; }
   .camera { display: block; width: 100%; padding: 0; text-align: left; border: 0; background: transparent; color: inherit; }
   .camera :is(img, video) { display: block; width: 100%; aspect-ratio: auto 4 / 3; object-fit: contain; background: #0b1018; border-radius: 9px; }
   .camera.primary { cursor: default; }
@@ -64,14 +65,13 @@
   .camera .detail { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   .camera.secondary .detail { display: none; }
   .video-content { display: flex; flex-direction: column; gap: 10px; }
-  #primaryCamera { min-width: 0; }
+  .primary-camera { min-width: 0; }
   .filmstrip { display: flex; gap: 10px; overflow-x: auto; padding: 2px; }
   .filmstrip .camera { flex: 0 0 clamp(100px, 17vw, 144px); }
   .filmstrip:empty { display: none; }
   .camera.secondary { cursor: pointer; border-radius: 10px; }
   .camera.secondary :is(img, video) { border: 2px solid transparent; }
   .camera.secondary:hover :is(img, video) { border-color: var(--accent); }
-  .video-panel { container-type: inline-size; }
   .curve-panel { display: flex; flex-direction: column; }
   .curve-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
   #curve-time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -157,8 +157,8 @@
     .curve-panel { grid-area: curves; }
     .pose-panel { grid-area: poses; }
     .panel-heading { margin-bottom: 6px; }
-    .video-content, #primaryCamera, .camera.primary, .pose { display: flex; flex-direction: column; min-height: 0; }
-    .video-content, #primaryCamera, .camera.primary, .poses, .pose-viewport { flex: 1; min-height: 0; }
+    .video-content, .primary-camera, .camera.primary, .pose { display: flex; flex-direction: column; min-height: 0; }
+    .video-content, .primary-camera, .camera.primary, .poses, .pose-viewport { flex: 1; min-height: 0; }
     .camera.primary :is(img, video) { flex: 1; height: 0; min-height: 0; max-height: none; }
     .filmstrip { flex: none; }
     .filmstrip .camera { flex-basis: clamp(84px, 16vh, 152px); }
@@ -218,13 +218,76 @@
     .text-panel { grid-area: 2 / 1 / 4 / 2; }
   }
   @media (max-width: 699px) {
-    .mode { flex-direction: column; }
     .steps button { grid-template-columns: 1fr; gap: 2px; }
+  }
+  .workspace:not(.pairing) :is(.pair-panel, .pair-task, .catalog-id),
+  .pairing :is(.curve-panel, .pose-panel), #ref-status:empty { display: none; }
+  .pairing .panel-heading { min-height: 32px; flex-wrap: wrap; gap: 6px; }
+  .pair-task { margin: 0 0 10px; line-height: 1.4; overflow-wrap: anywhere; font-weight: 500; }
+  .catalog-id { font-variant-numeric: tabular-nums; }
+  #ref-status { margin: auto; padding: 20px 0; color: var(--muted); }
+  #ref-controls, .ref-pages, .ref-footer, .ref-transport { display: flex; align-items: center; }
+  #ref-controls { gap: 10px; }
+  #relation, .ref-pages { font-size: 14px; border-radius: 8px; min-height: 32px; }
+  #relation { padding: 3px 6px; max-width: 150px; }
+  .ref-pages { border: 1px solid var(--line); }
+  .ref-pages button { border: none; background: transparent; color: inherit; min-height: 30px;
+    padding: 0 10px; font-size: 20px; cursor: pointer; border-radius: 7px; }
+  .ref-pages button:hover { background: var(--bg); }
+  #ref-count { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
+  #candidates { position: absolute; z-index: 2; right: 0; top: calc(100% + 6px); padding: 10px;
+    width: min(600px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+    box-shadow: 0 8px 28px #0002; max-height: 55vh; overflow: auto; }
+  #candidates button { padding: 2px; border: 2px solid transparent; background: var(--surface); color: inherit;
+    border-radius: 8px; font-size: 13px; cursor: pointer; }
+  #candidates button:hover, #candidates [aria-current=true] { border-color: var(--accent); }
+  #candidates img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #0b1018; border-radius: 5px; }
+  .pair-panel .panel-heading { position: relative; }
+  .ref-footer { gap: 16px; }
+  .ref-footer .filmstrip { max-width: 54%; }
+  .ref-transport { gap: 12px; flex: 1; min-width: 0; }
+  .ref-transport .scrub-label { flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+  #both { white-space: nowrap; }
+  @media (min-width: 700px) {
+    .workspace.pairing { grid-template: "video reference" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
+    .pair-panel { grid-area: reference; }
+    .pairing .video-content { flex-direction: column; }
+    .pairing .filmstrip { flex-direction: row; flex: none; }
+    .pairing .filmstrip .camera { flex: 0 0 clamp(76px, min(11vw, 16vh), 152px); }
+    .pairing .filmstrip :is(img, video) { height: clamp(56px, min(8vw, 10vh), 98px); }
+    .pair-task { max-height: 2.8em; flex: none; overflow: auto; }
+    @supports (grid-template-rows: subgrid) {
+      .workspace.pairing { grid-template: "video reference" auto "video reference" auto
+          "video reference" minmax(0, 1fr) "video reference" auto / minmax(0, 1fr) minmax(0, 1fr); row-gap: 0; }
+      .pairing :is(.video-panel, .pair-panel) { display: grid; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); }
+      .pairing .video-content { display: contents; }
+      .pairing :is(.video-panel > .video-content > .filmstrip, .ref-footer) { margin-top: 10px; }
+      #ref-status { grid-row: 2 / -1; }
+      #ref-status:not(:empty) ~ :is(.pair-task, .video-content) { display: none; }
+    }
+  }
+  @media (min-width: 700px) and (max-width: 1180px) {
+    .pairing .panel-heading { min-height: 64px; flex-direction: column; align-items: start; justify-content: center; }
+    .pairing .video-panel .panel-heading { justify-content: start; }
+    .ref-transport { flex-direction: column; gap: 2px; }
+    .ref-transport .scrub { width: 100%; }
+    .ref-transport .scrub-label span { display: none; }
+  }
+  @media (max-width: 699px) {
+    .transport { flex-wrap: wrap; }
+    .transport .scrub { order: 1; flex-basis: 100%; }
+    .mode { margin-left: auto; }
+    .mode button { padding-inline: 7px; }
+    #play, #both { padding-inline: 7px; }
+    .ref-footer { flex-direction: column; align-items: stretch; }
+    .ref-footer .filmstrip { max-width: 100%; }
+    #candidates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>
 <div class="app">
   <header class="masthead">
-    <div><p class="eyebrow">LOOM-data</p><h1>Exported Data Inspector</h1></div>
+    <div><p class="eyebrow">LOOM-data</p><h1>Data Inspector</h1></div>
     <div class="episode-browser">
       <select id="source" aria-label="Data source" hidden></select>
       <label class="field" for="episode">Episode <select id="episode" disabled></select></label>
@@ -272,6 +335,7 @@
   </section>
   <div class="transport">
     <button id="play" type="button" aria-label="Play">▶ Play</button>
+    <button id="both" class="quiet" hidden>Play both</button>
     <div class="scrub">
       <input id="timeline" aria-label="Episode timeline" type="range" min="0" max="1000" value="0">
       <div id="anomaly-marks" aria-label="Anomalies on the episode timeline"></div>
@@ -280,13 +344,49 @@
     <div class="mode" role="group" aria-label="Inspector panel">
       <button id="text-mode" aria-pressed="false">Text</button>
       <button id="state-mode" aria-pressed="true">State</button>
+      <button id="pair-mode" aria-pressed="false" hidden>Pair</button>
     </div>
   </div>
   <p id="error" role="alert"></p>
   <main class="workspace">
     <section class="video-panel surface" aria-labelledby="video-title">
-      <div class="panel-heading"><h2 id="video-title">Video <span id="camera-name"></span></h2></div>
-      <div class="video-content"><div id="primaryCamera"></div><div id="otherCameras" class="filmstrip"></div></div>
+      <div class="panel-heading">
+        <h2 id="video-title"><span id="video-label">Video</span><span id="target-id" class="catalog-id"></span><span class="camera-name"></span></h2>
+      </div>
+      <p class="pair-task" id="target-task"></p>
+      <div class="video-content">
+        <div class="primary-camera"></div>
+        <div class="filmstrip"></div>
+      </div>
+    </section>
+    <section class="pair-panel surface" aria-labelledby="ref-title">
+      <div class="panel-heading">
+        <h2 id="ref-title">Reference<span id="ref-id" class="catalog-id"></span><span class="camera-name"></span></h2>
+        <div id="ref-controls" hidden>
+          <select id="relation" aria-label="Pair relation"></select>
+          <div class="ref-pages">
+            <button id="ref-prev" aria-label="Previous reference">‹</button>
+            <button id="ref-count" aria-expanded="false" aria-controls="candidates" title="Choose reference"></button>
+            <button id="ref-next" aria-label="Next reference">›</button>
+          </div>
+          <div id="candidates" hidden></div>
+        </div>
+      </div>
+      <p id="ref-status" role="status"></p>
+      <p class="pair-task" id="ref-task"></p>
+      <div class="video-content" id="ref-video" hidden>
+        <div class="primary-camera"></div>
+        <div class="ref-footer">
+          <div class="filmstrip"></div>
+          <div class="ref-transport">
+            <button id="ref-play">▶ Play</button>
+            <div class="scrub">
+              <input id="ref-timeline" aria-label="Reference timeline" type="range" min="0" max="1000" value="0">
+              <div class="scrub-label"><span>Reference</span><output id="ref-time"></output></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
     <section class="text-panel surface" aria-label="Instructions">
       <h2>Episode instruction</h2>
@@ -325,234 +425,44 @@ import {adjacentSampleTime, sampleIndex} from './navigation.js';
 import {AnomalyReview} from './anomalies.js';
 import {Instructions} from './instructions.js';
 import {EpisodeBrowser} from './episodes.js';
+import {createPlayer} from './player.js';
+import {PairPanel} from './pairs.js';
 const $ = id => document.getElementById(id);
-let data = null, currentNs = 0, playing = false, playbackOriginMs = 0, generation = 0;
-let primaryCameraId = null, secondaryTimer = null, lastSecondaryNs = null;
-let poseViews = {}, cameraCards = {}, videos = {};
-let nativePlayback = false;
+let data = null, generation = 0, poseViews = {}, pairs;
+const params = new URLSearchParams(location.search);
+const workspace = document.querySelector('.workspace');
+const target = createPlayer(document.querySelector('.video-panel'), {
+  play: $('play'), timeline: $('timeline'), time: $('time'), label: 'episode', error: $('error'),
+  onTime: renderState,
+  onCamera: camera => pairs?.follow(camera),
+  onPlay: () => pairs?.updatePlayback(),
+});
 const seconds = ns => (ns / 1e9).toFixed(2) + ' s';
 const episodeBrowser = new EpisodeBrowser({select: $('episode'), source: $('source'), random: $('episode-random'),
   previous: $('episode-prev'), next: $('episode-next'), status: $('episode-count')}, id => load(id));
 const review = new AnomalyReview($('anomaly-review'), $('anomaly-marks'), (record, startNs) => {
-  setPlaying(false);
   episodeBrowser.setSelected(record.episode_id);
-  if (data?.episode_id === record.episode_id) { currentNs = startNs; render(); }
+  if (data?.episode_id === record.episode_id) target.seek(startNs);
   else load(record.episode_id, startNs);
 });
-const instructions = new Instructions(document.querySelector('.text-panel'), value => {
-  if (!data) return;
-  setPlaying(false); currentNs = value; render();
-});
-function showText(enabled) {
-  document.querySelector('.workspace').classList.toggle('reading', enabled);
-  $('text-mode').setAttribute('aria-pressed', String(enabled));
-  $('state-mode').setAttribute('aria-pressed', String(!enabled));
+const instructions = new Instructions(document.querySelector('.text-panel'), target.seek);
+const curveView = new StateCurves($('curve-canvas'), $('curve-controls'), $('curve-time'), $('curve-marker'), target.seek);
+function setMode(mode) {
+  workspace.classList.toggle('reading', mode === 'text');
+  workspace.classList.toggle('pairing', mode === 'pair');
+  for (const button of document.querySelectorAll('.mode button'))
+    button.setAttribute('aria-pressed', String(button.id === mode + '-mode'));
+  $('video-label').textContent = mode === 'pair' ? 'Target' : 'Video';
+  pairs?.setVisible(mode === 'pair');
 }
-$('text-mode').onclick = () => showText(true);
-$('state-mode').onclick = () => showText(false);
-const curveView = new StateCurves($('curve-canvas'), $('curve-controls'), $('curve-time'), $('curve-marker'), value => {
-  if (!data) return;
-  setPlaying(false); currentNs = value; render();
-});
-function setPlaying(value) {
-  playing = value;
-  if (playing && nativePlayback) {
-    for (const [camera, video] of Object.entries(videos)) {
-      if (!video.hasAttribute('src')) video.src = videoUrl(data, camera);
-    }
-    seekVideos();
-    startVideo(primaryCameraId);
-  } else if (playing) {
-    playbackOriginMs = performance.now() - currentNs / 1e6;
-  } else {
-    for (const video of Object.values(videos)) video.pause();
-  }
-  $('play').textContent = playing ? '❚❚ Pause' : '▶ Play';
-  $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
-}
-function mediaTime(camera) {
-  const stream = data.cameras[camera];
-  // Seek inside the frame interval, including when a rounded timestamp falls just below its boundary.
-  return ((stream.first_frame || 0) + sampleIndex(stream.times, currentNs) + 0.25) / 30;
-}
-function seekVideos() {
-  for (const [camera, video] of Object.entries(videos)) {
-    const target = mediaTime(camera);
-    if (Math.abs(video.currentTime - target) > 0.002) video.currentTime = target;
-  }
-}
-function startVideo(camera) {
-  const video = videos[camera];
-  video.play().catch(error => {
-    if (error.name !== 'AbortError' && playing && videos[camera] === video) useFramePlayback();
-  });
-}
-function useFramePlayback() {
-  if (!nativePlayback) return;
-  nativePlayback = false;
-  for (const [camera, video] of Object.entries(videos)) {
-    video.pause();
-    cameraCards[camera].classList.remove('show-video');
-  }
-  playbackOriginMs = performance.now() - currentNs / 1e6;
-  render();
-}
-function showVideoFrame(camera, time) {
-  if (!playing || !nativePlayback || camera !== primaryCameraId || videos[camera].seeking) return;
-  const stream = data.cameras[camera];
-  const index = Math.max(0, Math.round(time * 30) - (stream.first_frame || 0));
-  currentNs = stream.times[Math.min(index, stream.frames - 1)];
-  if (index >= stream.frames - 1) setPlaying(false);
-  render();
-}
-function videoUrl(episode, camera) {
-  return './api/video?' + new URLSearchParams({id: episode.key, camera});
-}
-function setupVideo(camera, episode, primary) {
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = primary ? 'auto' : 'metadata';
-  video.setAttribute('aria-label', camera + ' video');
-  video.onloadeddata = () => {
-    if (!nativePlayback || data !== episode) return;
-    cameraCards[camera].classList.add('show-video');
-    if (camera === primaryCameraId)
-      for (const follower of Object.values(videos)) follower.preload = 'auto';
-  };
-  video.onplaying = () => {
-    if (!playing || !nativePlayback || data !== episode) return;
-    cameraCards[camera].classList.add('show-video');
-    if (camera === primaryCameraId) {
-      for (const other of Object.keys(videos)) {
-        if (other === camera) continue;
-        videos[other].currentTime = mediaTime(other);
-        startVideo(other);
-      }
-    }
-  };
-  video.onwaiting = () => {
-    if (playing && nativePlayback && camera === primaryCameraId && data === episode)
-      for (const [other, follower] of Object.entries(videos)) if (other !== camera) follower.pause();
-  };
-  video.onended = () => {
-    if (playing && nativePlayback && camera === primaryCameraId && data === episode) {
-      currentNs = data.end_ns;
-      setPlaying(false);
-      render();
-    }
-  };
-  video.onerror = () => { if (data === episode) useFramePlayback(); };
-  if (video.requestVideoFrameCallback) {
-    const presented = (_, frame) => {
-      if (data !== episode) return;
-      const index = Math.round(frame.mediaTime * 30) - (episode.cameras[camera].first_frame || 0);
-      if (nativePlayback && !playing && episode.cameras[camera].times[index] !== undefined)
-        document.getElementById('meta-' + camera).textContent = 'Sampled at ' + seconds(episode.cameras[camera].times[index]);
-      showVideoFrame(camera, frame.mediaTime);
-      video.requestVideoFrameCallback(presented);
-    };
-    video.requestVideoFrameCallback(presented);
-  }
-  // In the catalog, preview individual frames until playback is requested.
-  if (nativePlayback && !episodeBrowser.page.source) video.src = videoUrl(episode, camera);
-  return video;
-}
-function frameUrl(id, camera, index, width) {
-  return `./api/frame?id=${encodeURIComponent(id)}&camera=${encodeURIComponent(camera)}&index=${index}&width=${width}`;
-}
-// Generic camera ordering: prefer overhead/global views, push wrist/fisheye back.
-// Root-word regexes avoid depending on any dataset's specific naming, so the
-// cameras that look most global are treated as the best primary view.
-const CAMERA_HINTS = [
-  [/top|overhead|bird|global|high/, 100],
-  [/head/, 50], [/front/, 20],
-  [/wrist|hand|gripper/, -100], [/fisheye/, -20],
-];
-function orderedCameras(ids) {
-  const score = id => CAMERA_HINTS.reduce((sum, [re, weight]) => sum + (re.test(id) ? weight : 0), 0);
-  return [...ids].sort((a, b) => score(b) - score(a) || a.localeCompare(b));
-}
-function setPrimaryCamera(camera) {
-  if (camera === primaryCameraId) return;
-  primaryCameraId = camera;
-  lastSecondaryNs = null;
-  if (secondaryTimer !== null) { clearTimeout(secondaryTimer); secondaryTimer = null; }
-  $('camera-name').textContent = camera;
-  for (const [id, card] of Object.entries(cameraCards)) {
-    card.classList.toggle('primary', id === camera);
-    card.classList.toggle('secondary', id !== camera);
-    card.setAttribute('aria-current', id === camera ? 'true' : 'false');
-    (id === camera ? $('primaryCamera') : $('otherCameras')).append(card);
-  }
-  if (nativePlayback && playing) {
-    seekVideos();
-    startVideo(camera);
-  }
-}
-function requestCameraFrame(camera, index) {
-  const img = document.getElementById('img-' + camera);
-  if (!img) return;
-  const width = Math.max(160, Math.min(1600, Math.ceil(cameraCards[camera].clientWidth * (window.devicePixelRatio || 1))));
-  const request = `${index}:${width}`;
-  if (index < 0) {
-    if (img.dataset.request) img.removeAttribute('src');
-    img.dataset.request = ''; img.dataset.loading = ''; delete img.dataset.sampleNs;
-    document.getElementById('meta-' + camera).textContent = 'Waiting for first frame';
-  } else if (img.dataset.request !== request && img.dataset.loading !== '1') {
-    // Coalesce scrubs: finish the in-flight decode, then request the newest sample.
-    img.dataset.loading = '1'; img.dataset.request = request;
-    img.dataset.requestNs = data.cameras[camera].times[index];
-    img.src = frameUrl(data.key, camera, index, width);
-  }
-}
-function renderSecondaryCameras() {
-  if (!data) return;
-  for (const [camera, stream] of Object.entries(data.cameras)) {
-    if (camera === primaryCameraId) continue;
-    requestCameraFrame(camera, sampleIndex(stream.times, currentNs));
-  }
-}
-function scheduleSecondaryCameras() {
-  if (!data) return;
-  if (playing) {
-    if (lastSecondaryNs !== null && Math.abs(currentNs - lastSecondaryNs) < 1e9 / 12) return;
-    lastSecondaryNs = currentNs;
-    renderSecondaryCameras();
-    return;
-  }
-  if (secondaryTimer !== null) clearTimeout(secondaryTimer);
-  const episode = data;
-  secondaryTimer = setTimeout(() => {
-    secondaryTimer = null;
-    if (data !== episode || playing) return;
-    lastSecondaryNs = currentNs;
-    renderSecondaryCameras();
-  }, 150);
-}
-function render() {
-  if (!data) return;
-  // While playing, compare the states with the frame that has actually loaded.
-  const primaryImage = cameraCards[primaryCameraId]?.querySelector('img');
-  const shownNs = playing && !nativePlayback && primaryImage?.dataset.sampleNs ? Number(primaryImage.dataset.sampleNs) : currentNs;
-  const end = Math.max(data.end_ns, 1);
-  $('timeline').value = Math.round(shownNs / end * 1000);
-  $('time').textContent = seconds(shownNs) + ' / ' + seconds(data.cameras[primaryCameraId].frames * 1e9 / 30);
+$('text-mode').onclick = () => setMode('text');
+$('state-mode').onclick = () => setMode('state');
+$('pair-mode').onclick = () => setMode('pair');
+
+function renderState(shownNs, frame) {
   curveView.setCurrentTime(shownNs);
-  const instruction = instructions.show(sampleIndex(data.cameras[primaryCameraId].times, shownNs)) ?? 'Not annotated';
+  const instruction = instructions.show(frame) ?? 'Not annotated';
   if ($('instruction').textContent !== instruction) $('instruction').textContent = instruction;
-  if (playing && nativePlayback) {
-    document.getElementById('meta-' + primaryCameraId).textContent = 'Sampled at ' + seconds(shownNs);
-    for (const [camera, video] of Object.entries(videos)) {
-      if (camera !== primaryCameraId && !video.paused && !video.seeking &&
-          Math.abs(video.currentTime - mediaTime(camera)) > 0.15) video.currentTime = mediaTime(camera);
-    }
-  } else if (nativePlayback && videos[primaryCameraId].hasAttribute('src')) {
-    seekVideos();
-  } else {
-    if (primaryImage) requestCameraFrame(primaryCameraId, sampleIndex(data.cameras[primaryCameraId].times, currentNs));
-    scheduleSecondaryCameras();
-  }
   const activeStreams = review.activeStreams(shownNs);
   for (const side of ['left', 'right']) {
     const pose = data.streams[side + '_eef'], gripper = data.streams[side + '_gripper'];
@@ -570,46 +480,12 @@ function render() {
 }
 function setup(episode, startNs = 0) {
   Object.values(poseViews).forEach(view => view.destroy());
-  if (secondaryTimer !== null) clearTimeout(secondaryTimer);
-  poseViews = {}; cameraCards = {}; primaryCameraId = null; secondaryTimer = null; lastSecondaryNs = null;
-  videos = {};
-  nativePlayback = Boolean(document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"'));
-  data = episode; currentNs = startNs; setPlaying(false);
-  if (!instructions.rows) showText(true);
+  poseViews = {};
+  data = episode;
   instructions.load(episode);
   curveView.setEpisode(episode);
   review.setEpisode(episode);
-  $('primaryCamera').replaceChildren(); $('otherCameras').replaceChildren(); $('poses').replaceChildren();
-  const cameras = orderedCameras(Object.keys(data.cameras));
-  for (const camera of cameras) {
-    const card = document.createElement('button'); card.type = 'button'; card.className = 'camera';
-    card.dataset.camera = camera;
-    card.title = 'Focus here and use Left/Right arrows to step this camera stream';
-    card.setAttribute('aria-label', `Switch to ${camera} camera`);
-    const img = document.createElement('img'); img.id = 'img-' + camera; img.alt = camera + ' current frame';
-    img.onload = () => {
-      if (!data || !img.isConnected || !img.dataset.request) return;
-      img.dataset.loading = '';
-      img.dataset.sampleNs = img.dataset.requestNs;
-      detail.textContent = 'Sampled at ' + seconds(Number(img.dataset.sampleNs));
-      if (!playing) requestCameraFrame(camera, sampleIndex(data.cameras[camera].times, currentNs));
-    };
-    img.onerror = () => {
-      if (!img.isConnected || !img.dataset.request) return;
-      img.dataset.loading = '';
-      if (camera === primaryCameraId && !(nativePlayback && playing)) {
-        setPlaying(false);
-        $('error').textContent = `Failed to decode the video frame for ${camera}; check PyAV and Pillow.`;
-      }
-    };
-    const title = document.createElement('span'); title.className = 'camera-title'; title.textContent = camera;
-    const detail = document.createElement('span'); detail.id = 'meta-' + camera; detail.className = 'detail';
-    videos[camera] = setupVideo(camera, episode, camera === cameras[0]);
-    card.append(img, videos[camera], title, detail);
-    card.addEventListener('click', () => { setPrimaryCamera(camera); render(); });
-    cameraCards[camera] = card;
-  }
-  setPrimaryCamera(cameras[0]);
+  $('poses').replaceChildren();
   for (const side of ['left', 'right']) {
     const card = document.createElement('section'); card.className = 'pose';
     const head = document.createElement('div'); head.className = 'pose-head';
@@ -625,17 +501,15 @@ function setup(episode, startNs = 0) {
     poseViews[side] = new Pose3D(canvas, data.streams[side + '_eef'], side);
     reset.addEventListener('click', () => poseViews[side].reset());
   }
-  render();
+  target.load(episode, {startNs, camera: new URLSearchParams(location.search).get('camera'),
+    preview: Boolean(episodeBrowser.page.source), thumbnails: Boolean(pairs)});
+  pairs?.setTarget(episode.key, instructions.panel.querySelector('.goal').textContent);
 }
 async function load(id, startNs = 0) {
   const token = ++generation;
-  setPlaying(false);
   data = null;
-  for (const video of Object.values(videos)) {
-    video.removeAttribute('src');
-    video.load();
-  }
-  $('play').disabled = true; $('timeline').disabled = true;
+  target.clear();
+  pairs?.clear();
   $('error').textContent = '';
   instructions.list.replaceChildren();
   instructions.panel.querySelector('.goal').textContent = '';
@@ -647,13 +521,11 @@ async function load(id, startNs = 0) {
     if (token === generation) {
       episode.key = id;
       setup(episode, startNs);
-      const page = episodeBrowser.page;
-      if (page.source) {
+      if (!pairs && episodeBrowser.page.source) {
         const url = new URL(location.href);
         url.searchParams.set('id', id);
         history.replaceState(null, '', url);
       }
-      $('play').disabled = false; $('timeline').disabled = false;
     }
   } catch (error) {
     if (token === generation) {
@@ -662,52 +534,21 @@ async function load(id, startNs = 0) {
     }
   }
 }
-function tick(now) {
-  if (playing && nativePlayback) {
-    const video = videos[primaryCameraId];
-    if (!video.requestVideoFrameCallback && !video.paused)
-      showVideoFrame(primaryCameraId, Math.floor(video.currentTime * 30) / 30);
-  } else if (playing && data) {
-    currentNs = Math.min(data.end_ns, Math.max(0, (now - playbackOriginMs) * 1e6));
-    if (currentNs >= data.end_ns) setPlaying(false);
-    render();
-  }
-  requestAnimationFrame(tick);
-}
-$('timeline').addEventListener('input', () => {
-  if (!data) return;
-  currentNs = Number($('timeline').value) / 1000 * data.end_ns;
-  if (playing && nativePlayback) seekVideos();
-  else if (playing) playbackOriginMs = performance.now() - currentNs / 1e6;
-  render();
-});
-$('play').addEventListener('click', () => {
-  if (!data) return;
-  if (!playing && currentNs >= data.end_ns) currentNs = 0;
-  setPlaying(!playing);
-  render();
-});
-document.addEventListener('keydown', event => {
+document.querySelector('.curve-panel').addEventListener('keydown', event => {
   if (!data || !['ArrowLeft', 'ArrowRight'].includes(event.key) ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  const target = event.target;
-  let times = null;
-  const cameraCard = target.closest?.('.camera');
-  if (cameraCard) {
-    times = data.cameras[cameraCard.dataset.camera]?.times;
-  } else if (target.closest?.('.video-panel')) {
-    times = data.cameras[primaryCameraId]?.times;
-  } else if (target.closest?.('.curve-panel')) {
-    times = data.streams[curveView.stepStreamName()]?.times;
-  }
+  const times = data.streams[curveView.stepStreamName()]?.times;
   if (!times?.length) return;
   event.preventDefault();
-  setPlaying(false);
-  currentNs = adjacentSampleTime(times, currentNs, event.key === 'ArrowLeft' ? -1 : 1);
-  render();
+  target.seek(adjacentSampleTime(times, target.position, event.key === 'ArrowLeft' ? -1 : 1));
 });
-episodeBrowser.initialize(new URLSearchParams(location.search)).then(dataset => {
+episodeBrowser.initialize(params).then(dataset => {
   if (!dataset) return;
+  if (dataset.pairs) {
+    pairs = new PairPanel(target);
+    $('pair-mode').hidden = false;
+  }
+  setMode(pairs ? 'pair' : 'text');
   review.setReport(dataset.anomalies ?? null);
   load(episodeBrowser.selectedId);
 }).catch(error => {
@@ -715,6 +556,5 @@ episodeBrowser.initialize(new URLSearchParams(location.search)).then(dataset => 
   $('episode-count').textContent = 'Failed to load episodes';
   $('error').textContent = String(error);
 });
-requestAnimationFrame(tick);
 </script>
 </html>

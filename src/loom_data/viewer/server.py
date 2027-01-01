@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from loom_data.catalog import Catalog
 from loom_data.contract import STATE_NAMES, STATE_SLICES, Dataset, frame_times, is_pose
+from loom_data.viewer.pairs import PairBrowser
 
 HERE = Path(__file__).resolve().parent
 EPISODE_PAGE_SIZE = 100
@@ -266,13 +267,18 @@ class FrameReader:
         return self.last_images[width]
 
 
-def serve(root, host, port, anomalies_path=None):
+def serve(root, host, port, anomalies_path=None, pairs_path=None):
+    pairs = None
     if root.is_file():
         if anomalies_path:
             raise ValueError('Anomaly overrides require one layout')
         episode_index = LayoutBrowser(root)
+        if pairs_path is not None:
+            pairs = PairBrowser(episode_index, pairs_path)
         anomalies = None
     else:
+        if pairs_path is not None:
+            raise ValueError('--pairs requires a catalog.parquet')
         episode_index = EpisodeIndex(root)
         if anomalies_path is None and (root / 'anomalies.jsonl').is_file():
             anomalies_path = root / 'anomalies.jsonl'
@@ -284,7 +290,7 @@ def serve(root, host, port, anomalies_path=None):
         '/': ((HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8'),
         **{'/' + name: ((HERE / name).read_bytes(), 'text/javascript; charset=utf-8')
            for name in ('pose3d.js', 'state_curves.js', 'navigation.js', 'anomalies.js', 'episodes.js', 'instructions.js',
-                        'vendor/three.module.min.js', 'vendor/three.core.min.js')},
+                        'player.js', 'pairs.js', 'vendor/three.module.min.js', 'vendor/three.core.min.js')},
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -362,10 +368,14 @@ def serve(root, host, port, anomalies_path=None):
                     body, content_type = static_files[parsed.path]
                     self.reply(200, body, content_type)
                     return
-                if parsed.path in ('/api/dataset', '/api/episodes'):
+                if parsed.path == '/api/pairs' and pairs is not None:
+                    payload = pairs.page(query)
+                elif parsed.path in ('/api/dataset', '/api/episodes'):
                     payload = episode_index.page(query)
                     if parsed.path == '/api/dataset':
                         payload['anomalies'] = anomalies
+                        if pairs is not None:
+                            payload['pairs'] = True
                 elif parsed.path == '/api/episode':
                     episode_id = query['id'][0]
                     layout, episode = episode_index.resolve(episode_id)
@@ -420,13 +430,14 @@ def serve(root, host, port, anomalies_path=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='loom-data view', description=__doc__.split('\n\n')[0])
     parser.add_argument('dataset', type=Path, help='Exported layout or catalog.parquet')
+    parser.add_argument('--pairs', type=Path, help='Compare trajectories from a pairing Parquet file')
     parser.add_argument('--anomalies', type=Path,
                         help='Anomaly JSONL report (default: <dataset>/anomalies.jsonl if present)')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args(argv)
     try:
-        serve(args.dataset.resolve(), args.host, args.port, args.anomalies)
+        serve(args.dataset.resolve(), args.host, args.port, args.anomalies, args.pairs)
     except KeyboardInterrupt:
         parser.exit(130, 'Viewer stopped.\n')
     except (OSError, ValueError, KeyError) as exc:

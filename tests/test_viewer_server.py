@@ -16,6 +16,7 @@ import pyarrow.parquet as pq
 from support import IDENTITY_POSE, make_dataset
 from loom_data import annotations, contract
 from loom_data.catalog import build_catalog
+from loom_data.pairing import write_pairs
 from loom_data.sync import frame_ns
 from loom_data.viewer.server import (
     EpisodeIndex, FrameReader, read_anomalies, read_episode, serve,
@@ -61,7 +62,7 @@ class ExportViewerTests(unittest.TestCase):
         path.write_text(''.join(json.dumps(record) + '\n' for record in records), encoding='utf-8')
         return path
 
-    def request(self, path, report=None):
+    def request(self, path, report=None, pairs=None):
         results = []
 
         class FakeServer:
@@ -84,7 +85,7 @@ class ExportViewerTests(unittest.TestCase):
                     handler.do_GET()
 
         with patch('loom_data.viewer.server.ThreadingHTTPServer', FakeServer):
-            serve(self.root, '127.0.0.1', 8765, report)
+            serve(self.root, '127.0.0.1', 8765, report, pairs)
         return results[0] if isinstance(path, str) else results
 
     def test_anomalies_resolve_episode_indices_and_preserve_unknown_reasons(self):
@@ -201,6 +202,61 @@ class ExportViewerTests(unittest.TestCase):
         self.assertEqual(json.loads(self.request('/api/dataset?id=3')[1])['source'], 'b')
         for bad in ('/api/episode?id=-1', '/api/episode?id=4', '/api/episodes?source=z'):
             self.assertEqual(self.request(bad)[0], 400)
+
+    def test_pair_view_pages_by_direction_and_catalog_id_without_loading_states(self):
+        first = self.root
+        second = first.parent / 'second'
+        make_dataset(second, still('sample', *(f'other{i}' for i in range(9))), cameras=('right_wrist',))
+        self.root = first.parent / 'catalog.parquet'
+        c = build_catalog(self.root, [dict(source='a', path=first), dict(source='b', path=second)])
+        pairs = first.parent / 'pairs.parquet'
+        rows = [dict(target=0, type='custom', reference=i) for i in range(1, 11)]
+        rows.extend([dict(target=0, type='self', reference=0), dict(target=2, type='other', reference=1),
+                     dict(target=4, type='other', reference=2)])
+        write_pairs(pairs, c, rows[::-1])
+        paths = ['/', '/player.js', '/pairs.js', '/api/dataset?id=0', '/api/pairs?id=0',
+                 '/api/pairs?id=0&type=custom&ref=10', '/api/pairs?id=0&type=self',
+                 '/api/pairs?id=1', '/api/pairs?id=4&type=other',
+                 '/api/pairs?id=0&type=self&ref=2', '/api/pairs?id=0&offset=10',
+                 '/api/pairs?id=0&type=missing&ref=1', '/episode', '/pairs.html']
+        with patch.object(contract.Dataset, 'frames', side_effect=AssertionError('unneeded state read')):
+            results = self.request(paths, pairs=pairs)
+        self.assertEqual([r[0] for r in results], [200] * 9 + [400] * 3 + [404] * 2)
+        for mode in ('text', 'state', 'pair'):
+            self.assertIn(f'id="{mode}-mode"'.encode(), results[0][1])
+        dataset, first, last, self_pair, empty, other = [json.loads(r[1]) for r in results[3:9]]
+        self.assertTrue(dataset['pairs'])
+        self.assertEqual(first['counts'], {'custom': 10, 'self': 1})
+        self.assertEqual(len(first['references']), first['limit'])
+        self.assertEqual(first['references'][0]['id'], '1')
+        self.assertEqual(first['references'][0]['first_frames'], {'right_wrist': 0})
+        self.assertEqual(first['references'][0]['task'], 'task')
+        self.assertEqual(last['offset'], 8)
+        self.assertEqual([r['id'] for r in last['references']], ['9', '10'])
+        self.assertEqual(self_pair['references'][0]['id'], '0')
+        self.assertEqual(empty, {'counts': {}, 'references': []})
+        self.assertEqual(other['references'][0]['id'], '2')
+
+    def test_pair_view_limits_to_trajectories_and_validates_catalog(self):
+        layout = self.root
+        pairs = layout.parent / 'pairs.parquet'
+        with self.assertRaisesRegex(ValueError, 'catalog'):
+            self.request('/', pairs=pairs)
+        media = layout.parent / 'images'
+        media.mkdir()
+        pq.write_table(pa.table(dict(image_id=['one'], path=['one.png'])), media / 'images.parquet')
+        entries = [dict(source='robot', path=layout), dict(source='goals', path=media, type='image')]
+        self.root = layout.parent / 'catalog.parquet'
+        c = build_catalog(self.root, entries)
+        write_pairs(pairs, c, [])
+        self.assertEqual(json.loads(self.request('/api/pairs?id=0', pairs=pairs)[1])['counts'], {})
+        write_pairs(pairs, c, [dict(target=i, type='x', reference=j) for i, j in [(0, 1), (1, 0), (0, 0)]])
+        self.assertEqual(json.loads(self.request('/api/pairs?id=0', pairs=pairs)[1])['counts'], {'x': 1})
+        self.assertEqual(self.request('/api/pairs')[0], 404)
+        self.root = layout.parent / 'other.parquet'
+        build_catalog(self.root, entries)
+        with self.assertRaisesRegex(ValueError, 'different catalog'):
+            self.request('/', pairs=pairs)
 
     def test_integer_catalog_keys_across_layouts(self):
         first = self.root

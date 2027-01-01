@@ -302,6 +302,28 @@ The two-second trails show each arm in its own reference frame. Use them to
 check a jump against the video. Their separation on screen has no physical scale
 between arms.
 
+### Compare paired trajectories
+
+Pass a [pair table](contract/pairing.md) and the catalog used to build it.
+
+```bash
+loom-data view dataset/catalog/catalog.parquet --pairs dataset/pairing/installation/pairs.parquet
+```
+
+With `--pairs`, the inspector opens in **Pair** mode. Select **Text** or **State**
+to inspect the same episode at the current playback position. The source and
+episode selectors cover the full catalog of trajectories, including episodes
+without outgoing trajectory pairs.
+
+The target stays on the left. On the right, select a relation and use the arrows
+to change the reference. Click the counter to see thumbnails for the current
+page. Selecting a target camera selects the same camera on the right when
+available. Copy the URL to reopen the target, relation, reference and target camera.
+
+The top timeline controls the target. Use the timeline below the reference
+to position it independently. **Play both** starts each clip from its current
+position. The two recordings need no frame alignment.
+
 ## Clean a layout in place
 
 **Stop readers and writers first.** Cleaning replaces the layout at its current
